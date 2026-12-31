@@ -24,6 +24,26 @@ class BridgePreferences(context: Context) {
         get() = prefs.getBoolean(KEY_AUTO_SKIP_NATIVE, true)
         set(value) = prefs.edit().putBoolean(KEY_AUTO_SKIP_NATIVE, value).apply()
 
+    var audioMode: AudioKeepAliveMode
+        get() {
+            val raw = prefs.getString(KEY_AUDIO_MODE, AudioKeepAliveMode.CONTINUOUS.name)
+            return runCatching { AudioKeepAliveMode.valueOf(raw ?: "") }
+                .getOrDefault(AudioKeepAliveMode.CONTINUOUS)
+        }
+        set(value) = prefs.edit().putString(KEY_AUDIO_MODE, value.name).apply()
+
+    var themeMode: AppThemeMode
+        get() {
+            val raw = prefs.getString(KEY_THEME_MODE, AppThemeMode.SYSTEM.name)
+            return runCatching { AppThemeMode.valueOf(raw ?: "") }
+                .getOrDefault(AppThemeMode.SYSTEM)
+        }
+        set(value) = prefs.edit().putString(KEY_THEME_MODE, value.name).apply()
+
+    var tapIslandOpensPlayer: Boolean
+        get() = prefs.getBoolean(KEY_TAP_OPENS_PLAYER, true)
+        set(value) = prefs.edit().putBoolean(KEY_TAP_OPENS_PLAYER, value).apply()
+
     var selectedPackages: Set<String>
         get() = prefs.getStringSet(KEY_SELECTED_PACKAGES, emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit().putStringSet(KEY_SELECTED_PACKAGES, value.toSet()).apply()
@@ -41,6 +61,9 @@ class BridgePreferences(context: Context) {
         private const val KEY_BRIDGE_ENABLED = "bridge_enabled"
         private const val KEY_FILTER_MODE = "filter_mode"
         private const val KEY_AUTO_SKIP_NATIVE = "auto_skip_native"
+        private const val KEY_AUDIO_MODE = "audio_mode"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_TAP_OPENS_PLAYER = "tap_opens_player"
         private const val KEY_SELECTED_PACKAGES = "selected_packages"
         private const val KEY_EXCLUDED_PACKAGES = "excluded_packages"
         private const val KEY_HIDE_WHEN_SOURCE_FG = "hide_when_source_foreground"

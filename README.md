@@ -19,18 +19,22 @@ All 6 APKs are built from a single Kotlin + Jetpack Compose codebase. Install **
 
 ## Features
 
-- **Universal compatibility:** Works with any media playing or audio streaming app that publishes a standard Android `MediaSession`.
+- **Instant bound-listener architecture:** Runs directly inside the bound `NotificationListenerService` — no background foreground-service cold-starts, no manual re-announcing, and automatic self-healing via `requestRebind()`.
+- **Universal compatibility:** Works with any media playing or audio streaming app that publishes a standard Android `MediaSession` (including direct `EXTRA_MEDIA_SESSION` token pickup and fallback polling for browsers).
 - **Full playback mirroring:** Title, artist, album, album artwork (embedded or content URI, safely scaled), playback state, live progress/seek bar, and transport controls (`play`, `pause`, `next`, `previous`, `seek`).
-- **Smart source filtering:** Choose **Any unsupported app** (with optional auto-skip for natively supported players and per-app exclusions) or **Selected apps** to bridge only specific apps.
-- **Auto-hide in player app:** Optionally grant **Usage Access** to hide the Origin Island pill while the active source player is open on screen, and show it immediately when you switch away.
+- **Tap-to-open real player:** Tapping the Origin Island / OriginPlayer card jumps straight back to the actual playing app.
+- **Smart source filtering & quick actions:** Choose **Any unsupported app** (with optional auto-skip for natively supported players and per-app exclusions) or **Selected apps**. Pin or exclude sessions with one tap right from the live session list.
+- **Zero-lag app picker:** Off-main-thread cached app catalog with real app icons and **Media apps / All apps** filter chips.
+- **Auto-hide in player app:** Optionally grant **Usage Access** to hide the Origin Island pill strictly while the active source player is open on screen (never while Origin Media Island is open), and show it immediately when you switch away.
+- **Audio mode & theme:** Choose **Continuous** or **Pulse (Saver)** silent audio keep-alive and **System / Dark / Light** theme.
+- **Test card & diagnostics:** One-tap 6-second **Send Test Island** preview plus an expandable in-memory-only event log.
 - **No loop mirroring:** Always ignores its own bridged `MediaSession`.
-- **OriginOS 6 ready:** Built-in checklist for Notification Access, Post Notifications, Unrestricted Battery, and App Info background/autostart settings.
 
 ## Privacy & On-Device Guarantee
 
-Your privacy is fully respected — **Origin Media Island requests NO `INTERNET` permission**, so it is technically impossible for this app to send, upload, or sync any data off your phone.
+Your privacy is fully respected — **Origin Media Island requests NO `INTERNET` permission** and **no foreground-service permissions**, so it is technically impossible for this app to send, upload, or sync any data off your phone.
 
-- **100% on-device:** Media metadata, album artwork, and playback state are processed only in memory while mirroring. Nothing is stored, logged remotely, or shared.
+- **100% on-device:** Media metadata, album artwork, playback state, and the diagnostic event log stay strictly in memory. Nothing is saved to disk, logged remotely, or shared.
 - **Zero tracking:** No analytics, no telemetry, no ads, no accounts, and no background network activity.
 - **Open source & verifiable:** All code is public in this repository and builds are signed via transparent GitHub Actions runs.
 
@@ -39,7 +43,7 @@ Your privacy is fully respected — **Origin Media Island requests NO `INTERNET`
 | **Notification Access** *(required)* | Reads active Android `MediaSession` updates and routes play/pause/skip/seek controls back to your player. | Never reads, saves, or forwards message/notification content. |
 | **Post Notifications** *(required)* | Displays the mirrored `MediaStyle` card so Origin Island and OriginPlayer can show playback. | Never posts promotional or unrelated alerts. |
 | **Usage Access** *(optional)* | Checks only whether the active media player is currently open on screen so Origin Island can auto-hide. | Never records or stores your app usage history. |
-| **Unrestricted Battery** *(optional)* | Prevents OriginOS from pausing or killing the bridge while music plays in the background. | Never uses network or wake-locks outside active playback. |
+| **Unrestricted Battery** *(optional)* | Prevents OriginOS from pausing or killing the listener in the background. | Never uses network or wake-locks outside active playback. |
 | **App list (`QUERY_ALL_PACKAGES`)** | Populates the local source filter picker so you can choose or exclude any installed media app. | Never exports or shares your list of installed apps. |
 
 ## Setup on OriginOS

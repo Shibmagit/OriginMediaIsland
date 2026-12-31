@@ -10,10 +10,10 @@ import android.os.Looper
 import android.os.Process
 
 /**
- * Lightweight foreground-app tracker backed by UsageStatsManager.
- * Runs only while a media session is actively mirrored, so battery overhead is negligible
- * when idle. Lets the bridge hide Origin Island while the real source player is open on
- * screen and show it immediately when the user switches away.
+ * Lightweight sticky foreground-app tracker backed by UsageStatsManager.
+ * Keeps the most recently resumed non-SystemUI package sticky so staying inside
+ * the player app for minutes never loses state, and runs only while media is
+ * actively mirrored.
  */
 class ForegroundAppMonitor(
     private val context: Context,
@@ -25,11 +25,12 @@ class ForegroundAppMonitor(
 
     private var monitoring = false
     private var lastForegroundPackage: String? = null
+    private var lastEventTimestamp: Long = 0L
 
     private val checkRunnable = object : Runnable {
         override fun run() {
             if (!monitoring) return
-            pollOnce()
+            pollOnce(INCREMENTAL_LOOKBACK_MS)
             mainHandler.postDelayed(this, POLL_INTERVAL_MS)
         }
     }
@@ -58,10 +59,12 @@ class ForegroundAppMonitor(
         if (active == monitoring) return
         monitoring = active
         if (active && hasUsageStatsPermission()) {
-            pollOnce(initialLookbackMs = INITIAL_LOOKBACK_MS)
+            lastEventTimestamp = 0L
+            pollOnce(INITIAL_LOOKBACK_MS)
             mainHandler.postDelayed(checkRunnable, POLL_INTERVAL_MS)
         } else {
             mainHandler.removeCallbacks(checkRunnable)
+            lastEventTimestamp = 0L
             if (lastForegroundPackage != null) {
                 lastForegroundPackage = null
                 onForegroundPackageChanged(null)
@@ -71,18 +74,24 @@ class ForegroundAppMonitor(
 
     fun currentPackage(): String? = lastForegroundPackage
 
-    private fun pollOnce(initialLookbackMs: Long = INCREMENTAL_LOOKBACK_MS) {
+    private fun pollOnce(lookbackMs: Long) {
         val usm = usageStatsManager ?: return
         if (!hasUsageStatsPermission()) return
 
         val now = System.currentTimeMillis()
+        val start = if (lastEventTimestamp > 0L) {
+            (lastEventTimestamp - 500L).coerceAtLeast(now - lookbackMs)
+        } else {
+            now - lookbackMs
+        }
+
         val events = runCatching {
-            usm.queryEvents(now - initialLookbackMs, now)
+            usm.queryEvents(start, now)
         }.getOrNull() ?: return
 
         val event = UsageEvents.Event()
-        var latestPkg: String? = null
-        var latestTime = 0L
+        var newestPkg: String? = null
+        var newestTime = lastEventTimestamp
 
         val resumedEventType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             UsageEvents.Event.ACTIVITY_RESUMED
@@ -93,25 +102,29 @@ class ForegroundAppMonitor(
 
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            if (event.eventType == resumedEventType && event.timeStamp >= latestTime) {
+            if (event.eventType == resumedEventType && event.timeStamp >= newestTime) {
                 val pkg = event.packageName ?: continue
-                // Ignore transient shade / overlay UI so pulling down notifications doesn't flicker the pill.
-                if (pkg == SYSTEM_UI_PACKAGE) continue
-                latestPkg = pkg
-                latestTime = event.timeStamp
+                if (pkg == SYSTEM_UI_PACKAGE || pkg == "android") continue
+                newestPkg = pkg
+                newestTime = event.timeStamp
             }
         }
 
-        if (latestPkg != null && latestPkg != lastForegroundPackage) {
-            lastForegroundPackage = latestPkg
-            onForegroundPackageChanged(latestPkg)
+        // Only update when we actually observe a newer non-SystemUI resume event.
+        // Keeping lastForegroundPackage sticky prevents losing state during long playback.
+        if (newestPkg != null) {
+            lastEventTimestamp = newestTime
+            if (newestPkg != lastForegroundPackage) {
+                lastForegroundPackage = newestPkg
+                onForegroundPackageChanged(newestPkg)
+            }
         }
     }
 
     companion object {
         private const val POLL_INTERVAL_MS = 250L
-        private const val INCREMENTAL_LOOKBACK_MS = 2_500L
-        private const val INITIAL_LOOKBACK_MS = 60_000L
+        private const val INCREMENTAL_LOOKBACK_MS = 10_000L
+        private const val INITIAL_LOOKBACK_MS = 300_000L
         private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
     }
 }

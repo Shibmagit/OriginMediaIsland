@@ -24,6 +24,9 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import io.github.shibmagit.originmediaisland.data.ActiveMirroredMedia
+import io.github.shibmagit.originmediaisland.data.AppThemeMode
+import io.github.shibmagit.originmediaisland.data.AudioKeepAliveMode
+import io.github.shibmagit.originmediaisland.data.BridgeEventLog
 import io.github.shibmagit.originmediaisland.data.BridgePreferences
 import io.github.shibmagit.originmediaisland.data.BridgeUiState
 import io.github.shibmagit.originmediaisland.data.NativeSupportedApps
@@ -33,6 +36,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.math.max
@@ -42,8 +48,21 @@ class BridgeEngine(
     private val context: Context,
     private val prefs: BridgePreferences
 ) {
+    interface IslandHost {
+        fun onPublish(
+            media: ActiveMirroredMedia,
+            audioMode: AudioKeepAliveMode,
+            forceNotify: Boolean,
+            forceAudio: Boolean
+        )
+        fun onHideTemporarily()
+        fun onClear()
+    }
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val artExecutor = Executors.newSingleThreadExecutor()
+    private val timeFormatter = SimpleDateFormat("HH:mm:ss", Locale.US)
+
     private val mediaSessionManager =
         context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
     private val audioManager =
@@ -52,7 +71,6 @@ class BridgeEngine(
         context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
     private val listenerComponent =
         ComponentName(context, MediaBridgeNotificationListener::class.java)
-    private val silentAudioAnnouncer = SilentAudioAnnouncer()
     private val foregroundMonitor = ForegroundAppMonitor(context) { fgPkg ->
         onForegroundPackageChanged(fgPkg)
     }
@@ -62,6 +80,9 @@ class BridgeEngine(
             bridgeEnabled = prefs.bridgeEnabled,
             filterMode = prefs.filterMode,
             autoSkipNative = prefs.autoSkipNative,
+            audioMode = prefs.audioMode,
+            themeMode = prefs.themeMode,
+            tapIslandOpensPlayer = prefs.tapIslandOpensPlayer,
             selectedPackages = prefs.selectedPackages,
             excludedPackages = prefs.excludedPackages,
             hideWhenSourceInForeground = prefs.hideWhenSourceInForeground
@@ -69,19 +90,33 @@ class BridgeEngine(
     )
     val uiState: StateFlow<BridgeUiState> = _uiState.asStateFlow()
 
+    @Volatile
+    private var host: IslandHost? = null
+
     private val trackedControllers = mutableMapOf<String, MediaController>()
     private val controllerCallbacks = mutableMapOf<String, MediaController.Callback>()
     private val lastActiveTimestamps = ConcurrentHashMap<String, Long>()
 
     private var activeSourceController: MediaController? = null
-    private var lastMirroredTokenHash: Int = 0
-    private var lastKnownPlaying: Boolean = false
+    private var pinnedPackage: String? = null
     private var unknownStateKey: String? = null
     private var unknownStateSinceMs: Long = 0L
     private var lastArtKey: String? = null
     private var cachedArt: Bitmap? = null
     private var sessionsListenerRegistered = false
     private var pollScheduled = false
+    private var testCardActive = false
+    private var lastLoggedMirrorKey: String? = null
+
+    private val clearTestCardRunnable = Runnable {
+        if (testCardActive) {
+            testCardActive = false
+            logEvent("Test card ended")
+            clearMirroredSession()
+            host?.onClear()
+            refreshNow()
+        }
+    }
 
     private val sessionsChangedListener =
         MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
@@ -105,9 +140,20 @@ class BridgeEngine(
         }
     }
 
+    fun attachHost(islandHost: IslandHost) {
+        host = islandHost
+    }
+
+    fun detachHost(islandHost: IslandHost) {
+        if (host === islandHost) {
+            host = null
+        }
+    }
+
     fun registerOriginScenes() {
         val result = OriginSceneRegistrar.registerBestEffort(context)
         _uiState.update { it.copy(sceneRegistrationStatus = result) }
+        logEvent("Origin scene hook: $result")
     }
 
     fun refreshPermissionsAndSettings() {
@@ -129,6 +175,9 @@ class BridgeEngine(
                 bridgeEnabled = prefs.bridgeEnabled,
                 filterMode = prefs.filterMode,
                 autoSkipNative = prefs.autoSkipNative,
+                audioMode = prefs.audioMode,
+                themeMode = prefs.themeMode,
+                tapIslandOpensPlayer = prefs.tapIslandOpensPlayer,
                 selectedPackages = prefs.selectedPackages,
                 excludedPackages = prefs.excludedPackages,
                 hideWhenSourceInForeground = prefs.hideWhenSourceInForeground,
@@ -138,14 +187,15 @@ class BridgeEngine(
                 batteryUnrestricted = unrestricted
             )
         }
-        foregroundMonitor.setMonitoring(
-            active = prefs.bridgeEnabled &&
-                prefs.hideWhenSourceInForeground &&
-                usageAccess &&
-                _uiState.value.mirroredMedia != null
-        )
 
-        if (listenerGranted && !sessionsListenerRegistered) {
+        val shouldMonitor = prefs.bridgeEnabled &&
+            prefs.hideWhenSourceInForeground &&
+            usageAccess &&
+            _uiState.value.mirroredMedia != null &&
+            !testCardActive
+        foregroundMonitor.setMonitoring(shouldMonitor)
+
+        if (listenerGranted && !sessionsListenerRegistered && _uiState.value.listenerConnected) {
             startObservingSessions()
         }
     }
@@ -154,31 +204,54 @@ class BridgeEngine(
         mainHandler.post {
             _uiState.update { it.copy(listenerConnected = connected, lastError = null) }
             if (connected) {
+                logEvent("Listener connected")
                 registerOriginScenes()
                 startObservingSessions()
                 ensurePolling()
             } else {
+                logEvent("Listener disconnected — requesting rebind")
                 stopPolling()
                 stopObservingSessions()
                 clearMirroredSession()
+                host?.onClear()
             }
         }
-    }
-
-    fun setServiceRunning(running: Boolean) {
-        _uiState.update { it.copy(serviceRunning = running) }
     }
 
     fun setMediaSessionActive(active: Boolean) {
         _uiState.update { it.copy(mediaSessionActive = active) }
     }
 
+    fun updateAudioStatus(ok: Boolean, detail: String) {
+        _uiState.update { state ->
+            state.copy(
+                lastAudioStatus = detail,
+                audioEventCount = if (ok) state.audioEventCount + 1 else state.audioEventCount
+            )
+        }
+    }
+
+    fun reportError(message: String) {
+        _uiState.update { it.copy(lastError = message) }
+        logEvent("Error: $message")
+    }
+
+    fun clearError() {
+        _uiState.update { it.copy(lastError = null) }
+    }
+
+    fun clearEventLog() {
+        _uiState.update { it.copy(eventLog = emptyList()) }
+    }
+
     fun setBridgeEnabled(enabled: Boolean) {
         prefs.bridgeEnabled = enabled
         _uiState.update { it.copy(bridgeEnabled = enabled, lastError = null) }
+        logEvent(if (enabled) "Bridge enabled" else "Bridge paused")
         if (!enabled) {
+            cancelTestCard()
             clearMirroredSession()
-            stopBridgeService()
+            host?.onClear()
         } else {
             registerOriginScenes()
             refreshNow()
@@ -188,6 +261,7 @@ class BridgeEngine(
     fun setFilterMode(mode: SourceFilterMode) {
         prefs.filterMode = mode
         _uiState.update { it.copy(filterMode = mode) }
+        logEvent("Filter mode: ${mode.name}")
         refreshNow()
     }
 
@@ -197,14 +271,36 @@ class BridgeEngine(
         refreshNow()
     }
 
+    fun setAudioMode(mode: AudioKeepAliveMode) {
+        prefs.audioMode = mode
+        _uiState.update { it.copy(audioMode = mode) }
+        logEvent("Audio mode: ${mode.name}")
+        val media = _uiState.value.mirroredMedia
+        if (media != null && !_uiState.value.sourceAppInForeground) {
+            host?.onPublish(media, mode, forceNotify = false, forceAudio = true)
+        }
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        prefs.themeMode = mode
+        _uiState.update { it.copy(themeMode = mode) }
+    }
+
+    fun setTapIslandOpensPlayer(enabled: Boolean) {
+        prefs.tapIslandOpensPlayer = enabled
+        _uiState.update { it.copy(tapIslandOpensPlayer = enabled) }
+    }
+
     fun setHideWhenSourceInForeground(hide: Boolean) {
         prefs.hideWhenSourceInForeground = hide
         _uiState.update { it.copy(hideWhenSourceInForeground = hide) }
-        val active = prefs.bridgeEnabled &&
+        logEvent(if (hide) "Auto-hide in player: ON" else "Auto-hide in player: OFF")
+        val shouldMonitor = prefs.bridgeEnabled &&
             hide &&
             foregroundMonitor.hasUsageStatsPermission() &&
-            _uiState.value.mirroredMedia != null
-        foregroundMonitor.setMonitoring(active)
+            _uiState.value.mirroredMedia != null &&
+            !testCardActive
+        foregroundMonitor.setMonitoring(shouldMonitor)
         if (!hide) {
             _uiState.update { it.copy(sourceAppInForeground = false) }
         }
@@ -213,43 +309,106 @@ class BridgeEngine(
 
     fun toggleSelectedPackage(packageName: String) {
         val current = prefs.selectedPackages.toMutableSet()
-        if (!current.add(packageName)) {
-            current.remove(packageName)
-        }
+        val added = current.add(packageName)
+        if (!added) current.remove(packageName)
         prefs.selectedPackages = current
         _uiState.update { it.copy(selectedPackages = current.toSet()) }
+        logEvent(if (added) "Selected $packageName" else "Unselected $packageName")
         refreshNow()
     }
 
     fun toggleExcludedPackage(packageName: String) {
         val current = prefs.excludedPackages.toMutableSet()
-        if (!current.add(packageName)) {
-            current.remove(packageName)
-        }
+        val added = current.add(packageName)
+        if (!added) current.remove(packageName)
         prefs.excludedPackages = current
         _uiState.update { it.copy(excludedPackages = current.toSet()) }
+        logEvent(if (added) "Excluded $packageName" else "Included $packageName")
         refreshNow()
     }
 
-    fun clearError() {
-        _uiState.update { it.copy(lastError = null) }
+    fun togglePinPackage(packageName: String) {
+        pinnedPackage = if (pinnedPackage == packageName) null else packageName
+        _uiState.update { it.copy(pinnedPackage = pinnedPackage) }
+        logEvent(
+            if (pinnedPackage != null) "Pinned $packageName"
+            else "Unpinned $packageName"
+        )
+        refreshNow()
+    }
+
+    fun sendTestIsland() {
+        mainHandler.post {
+            if (host == null) {
+                reportError("Enable Notification Access first so Origin Media Island can publish.")
+                return@post
+            }
+            mainHandler.removeCallbacks(clearTestCardRunnable)
+            testCardActive = true
+            val testMedia = ActiveMirroredMedia(
+                sourcePackage = context.packageName,
+                sourceAppLabel = "Origin Media Island",
+                title = "Origin Island Test",
+                artist = "Playback bridge is ready",
+                album = "Sample Card",
+                albumArt = null,
+                durationMs = 60_000L,
+                positionMs = 12_000L,
+                playbackSpeed = 1.0f,
+                playbackState = PlaybackState.STATE_PLAYING,
+                actions = DEFAULT_SAFE_ACTIONS,
+                isPlaying = true,
+                lastUpdateTimeMs = SystemClock.elapsedRealtime(),
+                isTestCard = true
+            )
+            _uiState.update {
+                it.copy(
+                    mirroredMedia = testMedia,
+                    sourceAppInForeground = false,
+                    suppressedReason = null
+                )
+            }
+            host?.onPublish(testMedia, prefs.audioMode, forceNotify = true, forceAudio = true)
+            logEvent("Test island card sent (6s)")
+            mainHandler.postDelayed(clearTestCardRunnable, TEST_CARD_DURATION_MS)
+        }
     }
 
     fun forceReannounce() {
         mainHandler.post {
             registerOriginScenes()
             val media = _uiState.value.mirroredMedia
-            if (media != null) {
-                ensureBridgeServiceStarted(MediaBridgeService.ACTION_FORCE_REANNOUNCE)
-                silentAudioAnnouncer.restartStreaming { ok, detail ->
-                    _uiState.update { state ->
-                        state.copy(
-                            lastPulseStatus = detail,
-                            pulseCount = if (ok) state.pulseCount + 1 else state.pulseCount
-                        )
-                    }
-                }
+            if (media != null && host != null) {
+                _uiState.update { it.copy(sourceAppInForeground = false) }
+                host?.onPublish(media, prefs.audioMode, forceNotify = true, forceAudio = true)
+                logEvent("Re-announced ${media.sourceAppLabel}")
             } else {
+                refreshNow()
+            }
+        }
+    }
+
+    fun onDirectMediaControllerEvent(controller: MediaController) {
+        mainHandler.post {
+            if (isOwnSession(controller)) return@post
+            val key = sessionKey(controller)
+            if (key !in trackedControllers) {
+                registerControllerCallback(key, controller)
+            }
+            if (isActiveOrPlayingState(controller.playbackState?.state)) {
+                lastActiveTimestamps[controller.packageName] = SystemClock.elapsedRealtime()
+            }
+            // Cancel any active test card once real media starts playing.
+            if (testCardActive && isPlayingState(controller.playbackState?.state)) {
+                cancelTestCard()
+            }
+            evaluateBestSession()
+        }
+    }
+
+    fun onSourceNotificationRemoved(packageName: String) {
+        mainHandler.post {
+            if (activeSourceController?.packageName == packageName) {
                 refreshNow()
             }
         }
@@ -269,21 +428,29 @@ class BridgeEngine(
                 }.onSuccess { list ->
                     onActiveSessionsChanged(list)
                 }.onFailure { err ->
-                    _uiState.update { it.copy(lastError = err.message ?: "Unable to read media sessions") }
+                    reportError(err.message ?: "Unable to read media sessions")
                 }
             }
         }
     }
 
+    fun currentMirroredSourcePackage(): String? {
+        val media = _uiState.value.mirroredMedia ?: return null
+        if (media.isTestCard || media.sourcePackage == context.packageName) return null
+        return media.sourcePackage
+    }
+
     fun dispatchPlay() = activeSourceController?.transportControls?.play()
     fun dispatchPause() = activeSourceController?.transportControls?.pause()
     fun dispatchPlayPause() {
-        val state = activeSourceController?.playbackState?.state
-        if (isPlayingState(state)) {
-            dispatchPause()
-        } else {
-            dispatchPlay()
+        if (testCardActive) {
+            cancelTestCard()
+            clearMirroredSession()
+            host?.onClear()
+            return
         }
+        val state = activeSourceController?.playbackState?.state
+        if (isPlayingState(state)) dispatchPause() else dispatchPlay()
     }
     fun dispatchStop() = activeSourceController?.transportControls?.stop()
     fun dispatchNext() = activeSourceController?.transportControls?.skipToNext()
@@ -291,6 +458,12 @@ class BridgeEngine(
     fun dispatchSeekTo(positionMs: Long) = activeSourceController?.transportControls?.seekTo(positionMs)
     fun dispatchFastForward() = activeSourceController?.transportControls?.fastForward()
     fun dispatchRewind() = activeSourceController?.transportControls?.rewind()
+
+    private fun cancelTestCard() {
+        if (!testCardActive) return
+        mainHandler.removeCallbacks(clearTestCardRunnable)
+        testCardActive = false
+    }
 
     private fun ensurePolling() {
         if (pollScheduled) return
@@ -319,12 +492,10 @@ class BridgeEngine(
             _uiState.update { it.copy(lastError = null) }
         } catch (se: SecurityException) {
             sessionsListenerRegistered = false
-            _uiState.update {
-                it.copy(lastError = "Notification Access is required to observe active media sessions.")
-            }
+            reportError("Notification Access is required to observe active media sessions.")
         } catch (t: Throwable) {
             sessionsListenerRegistered = false
-            _uiState.update { it.copy(lastError = t.message ?: t.javaClass.simpleName) }
+            reportError(t.message ?: t.javaClass.simpleName)
         }
     }
 
@@ -346,6 +517,31 @@ class BridgeEngine(
         trackedControllers.clear()
     }
 
+    private fun registerControllerCallback(key: String, controller: MediaController) {
+        val callback = object : MediaController.Callback() {
+            override fun onPlaybackStateChanged(state: PlaybackState?) {
+                if (isActiveOrPlayingState(state?.state)) {
+                    lastActiveTimestamps[controller.packageName] = SystemClock.elapsedRealtime()
+                    if (testCardActive) cancelTestCard()
+                }
+                evaluateBestSession()
+            }
+
+            override fun onMetadataChanged(metadata: MediaMetadata?) {
+                evaluateBestSession()
+            }
+
+            override fun onSessionDestroyed() {
+                evaluateBestSession()
+            }
+        }
+        runCatching {
+            controller.registerCallback(callback, mainHandler)
+            trackedControllers[key] = controller
+            controllerCallbacks[key] = callback
+        }
+    }
+
     private fun onActiveSessionsChanged(controllers: List<MediaController>) {
         val externalControllers = controllers.filterNot { isOwnSession(it) }
         val activeKeys = externalControllers.map { sessionKey(it) }.toSet()
@@ -361,27 +557,7 @@ class BridgeEngine(
         externalControllers.forEach { controller ->
             val key = sessionKey(controller)
             if (key !in trackedControllers) {
-                val callback = object : MediaController.Callback() {
-                    override fun onPlaybackStateChanged(state: PlaybackState?) {
-                        if (isActiveOrPlayingState(state?.state)) {
-                            lastActiveTimestamps[controller.packageName] = SystemClock.elapsedRealtime()
-                        }
-                        evaluateBestSession()
-                    }
-
-                    override fun onMetadataChanged(metadata: MediaMetadata?) {
-                        evaluateBestSession()
-                    }
-
-                    override fun onSessionDestroyed() {
-                        evaluateBestSession()
-                    }
-                }
-                runCatching {
-                    controller.registerCallback(callback, mainHandler)
-                    trackedControllers[key] = controller
-                    controllerCallbacks[key] = callback
-                }
+                registerControllerCallback(key, controller)
             }
             if (isActiveOrPlayingState(controller.playbackState?.state)) {
                 lastActiveTimestamps[controller.packageName] = SystemClock.elapsedRealtime()
@@ -392,10 +568,23 @@ class BridgeEngine(
     }
 
     private fun evaluateBestSession() {
-        if (isInCarMode() || isInActiveCall()) {
-            clearMirroredSession()
-            stopBridgeService()
+        if (testCardActive) return
+
+        val suppression = when {
+            isInCarMode() -> "Paused for Android Auto / Car mode"
+            isInActiveCall() -> "Paused during active call"
+            else -> null
+        }
+        if (suppression != null) {
+            if (_uiState.value.suppressedReason != suppression) {
+                logEvent(suppression)
+                _uiState.update { it.copy(suppressedReason = suppression) }
+            }
+            clearMirroredSession(keepSuppressedReason = true)
+            host?.onClear()
             return
+        } else if (_uiState.value.suppressedReason != null) {
+            _uiState.update { it.copy(suppressedReason = null) }
         }
 
         val allControllers = trackedControllers.values.toList()
@@ -407,6 +596,7 @@ class BridgeEngine(
         val autoSkipNative = prefs.autoSkipNative
         val selected = prefs.selectedPackages
         val excluded = prefs.excludedPackages
+        val pinned = pinnedPackage
 
         for (controller in allControllers) {
             val pkg = controller.packageName
@@ -439,6 +629,7 @@ class BridgeEngine(
                 positionMs = max(0L, pbState?.position ?: 0L),
                 isNativeSupported = isNative,
                 isSkipped = skipReason != null,
+                isPinned = pkg == pinned,
                 skipReason = skipReason
             )
         }
@@ -446,11 +637,14 @@ class BridgeEngine(
         val chosen = if (!prefs.bridgeEnabled || candidates.isEmpty()) {
             null
         } else {
+            val pinnedCandidate = pinned?.let { pin ->
+                candidates.firstOrNull { it.packageName == pin }
+            }
             val stickyPlaying = activeSourceController?.let { current ->
                 candidates.firstOrNull { it.sessionToken == current.sessionToken }
                     ?.takeIf { isPlayingState(it.playbackState?.state) }
             }
-            stickyPlaying ?: candidates.maxWithOrNull(
+            pinnedCandidate ?: stickyPlaying ?: candidates.maxWithOrNull(
                 compareBy<MediaController>(
                     {
                         when {
@@ -468,7 +662,8 @@ class BridgeEngine(
         }
 
         val sortedSummaries = summaries.sortedWith(
-            compareByDescending<SessionSummary> { it.isPlaying }
+            compareByDescending<SessionSummary> { it.isPinned }
+                .thenByDescending { it.isPlaying }
                 .thenBy { it.isSkipped }
                 .thenBy { it.appLabel.lowercase() }
         )
@@ -476,8 +671,11 @@ class BridgeEngine(
         _uiState.update { it.copy(detectedSessions = sortedSummaries) }
 
         if (chosen == null || (chosen.playbackState?.state == PlaybackState.STATE_STOPPED && !hasUsefulMetadata(chosen.metadata))) {
+            if (_uiState.value.mirroredMedia != null) {
+                logEvent("Session cleared")
+            }
             clearMirroredSession()
-            stopBridgeService()
+            host?.onClear()
             return
         }
 
@@ -489,19 +687,14 @@ class BridgeEngine(
                 unknownStateKey = metaKey
                 unknownStateSinceMs = now
             } else if (now - unknownStateSinceMs > UNKNOWN_STATE_STALE_MS) {
+                logEvent("Cleared stale session (${chosen.packageName})")
                 clearMirroredSession()
-                stopBridgeService()
+                host?.onClear()
                 return
             }
         } else {
             unknownStateKey = null
             unknownStateSinceMs = 0L
-        }
-
-        val tokenHash = chosen.sessionToken.hashCode()
-        if (tokenHash != lastMirroredTokenHash) {
-            lastMirroredTokenHash = tokenHash
-            lastKnownPlaying = false
         }
 
         activeSourceController = chosen
@@ -537,7 +730,7 @@ class BridgeEngine(
             lastArtKey = artKey
             val uriString = extractArtUri(metadata)
             if (!uriString.isNullOrBlank()) {
-                loadArtFromUriAsync(artKey, uriString, controller.packageName)
+                loadArtFromUriAsync(artKey, uriString, pkg)
             }
         }
 
@@ -559,55 +752,51 @@ class BridgeEngine(
 
         _uiState.update { it.copy(mirroredMedia = mirrored) }
 
+        val mirrorLogKey = "$pkg|$title|$playingNow"
+        if (mirrorLogKey != lastLoggedMirrorKey) {
+            lastLoggedMirrorKey = mirrorLogKey
+            logEvent("Mirrored $appLabel (${if (playingNow) "playing" else "paused"}): $title")
+        }
+
         val shouldMonitorFg = prefs.bridgeEnabled &&
             prefs.hideWhenSourceInForeground &&
             foregroundMonitor.hasUsageStatsPermission()
         foregroundMonitor.setMonitoring(shouldMonitorFg)
-        val srcInFg = shouldMonitorFg && foregroundMonitor.currentPackage() == pkg
+        // Hide ONLY when the real source music player is open — never when Origin Media Island is open.
+        val srcInFg = shouldMonitorFg &&
+            foregroundMonitor.currentPackage() == pkg &&
+            pkg != context.packageName
         _uiState.update { it.copy(sourceAppInForeground = srcInFg) }
 
         if (srcInFg) {
-            // Keep MediaBridgeService warm in memory while suppressing the island pill.
-            updateSilentAudioState(false)
-            ensureBridgeServiceStarted(MediaBridgeService.ACTION_HIDE_FOR_FOREGROUND)
+            host?.onHideTemporarily()
         } else {
-            ensureBridgeServiceStarted(MediaBridgeService.ACTION_UPDATE)
-            if (playingNow != lastKnownPlaying) {
-                updateSilentAudioState(playingNow)
-            }
+            host?.onPublish(mirrored, prefs.audioMode, forceNotify = false, forceAudio = false)
         }
-        lastKnownPlaying = playingNow
     }
 
     private fun onForegroundPackageChanged(fgPkg: String?) {
         val mirrored = _uiState.value.mirroredMedia ?: return
+        if (mirrored.isTestCard) return
         val shouldHide = prefs.hideWhenSourceInForeground &&
             foregroundMonitor.hasUsageStatsPermission() &&
-            fgPkg == mirrored.sourcePackage
+            fgPkg == mirrored.sourcePackage &&
+            fgPkg != context.packageName
         if (shouldHide == _uiState.value.sourceAppInForeground) return
         _uiState.update { it.copy(sourceAppInForeground = shouldHide) }
+        logEvent(
+            if (shouldHide) "Hidden — ${mirrored.sourceAppLabel} is open"
+            else "Shown — left ${mirrored.sourceAppLabel}"
+        )
         applyForegroundVisibility()
     }
 
     private fun applyForegroundVisibility() {
         val media = _uiState.value.mirroredMedia ?: return
         if (_uiState.value.sourceAppInForeground) {
-            updateSilentAudioState(false)
-            ensureBridgeServiceStarted(MediaBridgeService.ACTION_HIDE_FOR_FOREGROUND)
+            host?.onHideTemporarily()
         } else {
-            ensureBridgeServiceStarted(MediaBridgeService.ACTION_FORCE_REANNOUNCE)
-            updateSilentAudioState(media.isPlaying)
-        }
-    }
-
-    private fun updateSilentAudioState(playing: Boolean) {
-        silentAudioAnnouncer.setPlaying(playing) { ok, detail ->
-            _uiState.update { state ->
-                state.copy(
-                    lastPulseStatus = detail,
-                    pulseCount = if (ok) state.pulseCount + 1 else state.pulseCount
-                )
-            }
+            host?.onPublish(media, prefs.audioMode, forceNotify = true, forceAudio = true)
         }
     }
 
@@ -624,46 +813,39 @@ class BridgeEngine(
                 mainHandler.post {
                     if (lastArtKey == expectedKey && activeSourceController?.packageName == sourcePkg) {
                         cachedArt = loaded
-                        _uiState.update { state ->
-                            state.copy(mirroredMedia = state.mirroredMedia?.copy(albumArt = loaded))
+                        val updated = _uiState.value.mirroredMedia?.copy(albumArt = loaded)
+                        _uiState.update { state -> state.copy(mirroredMedia = updated) }
+                        if (updated != null && !_uiState.value.sourceAppInForeground) {
+                            host?.onPublish(updated, prefs.audioMode, forceNotify = true, forceAudio = false)
                         }
-                        ensureBridgeServiceStarted(MediaBridgeService.ACTION_UPDATE)
                     }
                 }
             }
         }
     }
 
-    private fun clearMirroredSession() {
+    private fun clearMirroredSession(keepSuppressedReason: Boolean = false) {
         foregroundMonitor.setMonitoring(false)
-        updateSilentAudioState(false)
         activeSourceController = null
-        lastMirroredTokenHash = 0
-        lastKnownPlaying = false
         unknownStateKey = null
         unknownStateSinceMs = 0L
         lastArtKey = null
         cachedArt = null
-        _uiState.update { it.copy(mirroredMedia = null, sourceAppInForeground = false) }
-    }
-
-    private fun ensureBridgeServiceStarted(action: String) {
-        val intent = Intent(context, MediaBridgeService::class.java).setAction(action)
-        runCatching {
-            ContextCompat.startForegroundService(context, intent)
-        }.onFailure { err ->
-            _uiState.update {
-                it.copy(lastError = "Unable to start bridge service: ${err.message ?: err.javaClass.simpleName}")
-            }
+        lastLoggedMirrorKey = null
+        _uiState.update {
+            it.copy(
+                mirroredMedia = null,
+                sourceAppInForeground = false,
+                suppressedReason = if (keepSuppressedReason) it.suppressedReason else null
+            )
         }
     }
 
-    private fun stopBridgeService() {
-        if (!_uiState.value.serviceRunning) return
-        val intent = Intent(context, MediaBridgeService::class.java)
-            .setAction(MediaBridgeService.ACTION_STOP)
-        runCatching {
-            context.startService(intent)
+    private fun logEvent(message: String) {
+        val ts = synchronized(timeFormatter) { timeFormatter.format(Date()) }
+        val entry = BridgeEventLog(timestamp = ts, message = message)
+        _uiState.update { state ->
+            state.copy(eventLog = (listOf(entry) + state.eventLog).take(MAX_LOG_ENTRIES))
         }
     }
 
@@ -770,9 +952,7 @@ class BridgeEngine(
     private fun scaleBitmap(source: Bitmap, maxEdge: Int): Bitmap {
         val width = source.width
         val height = source.height
-        if (width <= maxEdge && height <= maxEdge) {
-            return source
-        }
+        if (width <= maxEdge && height <= maxEdge) return source
         val ratio = maxEdge.toFloat() / max(width, height).toFloat()
         val targetW = max(1, (width * ratio).roundToInt())
         val targetH = max(1, (height * ratio).roundToInt())
@@ -784,6 +964,8 @@ class BridgeEngine(
         private const val MAX_ART_PX = 512
         private const val POLL_INTERVAL_MS = 1000L
         private const val UNKNOWN_STATE_STALE_MS = 3 * 60 * 1000L
+        private const val TEST_CARD_DURATION_MS = 6_000L
+        private const val MAX_LOG_ENTRIES = 25
 
         private const val DEFAULT_SAFE_ACTIONS =
             PlaybackState.ACTION_PLAY or

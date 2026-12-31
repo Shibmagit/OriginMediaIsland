@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -19,12 +20,15 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.shibmagit.originmediaisland.OriginMediaIslandApp
 import io.github.shibmagit.originmediaisland.data.InstalledAppInfo
-import io.github.shibmagit.originmediaisland.data.NativeSupportedApps
 import io.github.shibmagit.originmediaisland.ui.theme.OriginMediaIslandTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
-    private val engine by lazy { (application as OriginMediaIslandApp).bridgeEngine }
+    private val app by lazy { application as OriginMediaIslandApp }
+    private val engine by lazy { app.bridgeEngine }
+    private val appCatalog by lazy { app.appCatalog }
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -34,23 +38,44 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (maybeRedirectToActivePlayer()) return
+
         enableEdgeToEdge()
         engine.refreshPermissionsAndSettings()
 
         setContent {
-            OriginMediaIslandTheme {
-                val uiState by engine.uiState.collectAsStateWithLifecycle()
-                var showAppPicker by remember { mutableStateOf(false) }
-                var installedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
+            val uiState by engine.uiState.collectAsStateWithLifecycle()
+            var showAppPicker by remember { mutableStateOf(false) }
+            var installedApps by remember {
+                mutableStateOf<List<InstalledAppInfo>>(appCatalog.getCachedApps().orEmpty())
+            }
+            var appsLoading by remember { mutableStateOf(appCatalog.getCachedApps() == null) }
 
+            // Pre-load installed app catalog off the UI thread so picker opens in 0ms.
+            LaunchedEffect(Unit) {
+                if (installedApps.isEmpty()) {
+                    appsLoading = true
+                    installedApps = withContext(Dispatchers.IO) { appCatalog.loadApps() }
+                    appsLoading = false
+                }
+            }
+
+            OriginMediaIslandTheme(themeMode = uiState.themeMode) {
                 MainScreen(
                     uiState = uiState,
                     onToggleBridge = { engine.setBridgeEnabled(it) },
                     onSelectFilterMode = { engine.setFilterMode(it) },
                     onToggleAutoSkipNative = { engine.setAutoSkipNative(it) },
                     onToggleHideInForeground = { engine.setHideWhenSourceInForeground(it) },
+                    onToggleTapOpensPlayer = { engine.setTapIslandOpensPlayer(it) },
+                    onSelectAudioMode = { engine.setAudioMode(it) },
+                    onSelectThemeMode = { engine.setThemeMode(it) },
                     onOpenAppPicker = {
-                        installedApps = loadLaunchableApps()
+                        // Open immediately with cached data (or spinner if still warming up).
+                        appCatalog.getCachedApps()?.let {
+                            installedApps = it
+                            appsLoading = false
+                        }
                         showAppPicker = true
                     },
                     onOpenNotificationAccess = {
@@ -80,17 +105,25 @@ class MainActivity : ComponentActivity() {
                         engine.refreshPermissionsAndSettings()
                         engine.refreshNow()
                     },
+                    onSendTestIsland = { engine.sendTestIsland() },
                     onForceReannounce = { engine.forceReannounce() },
+                    onClearLog = { engine.clearEventLog() },
                     onDismissError = { engine.clearError() },
                     onPlayPause = { engine.dispatchPlayPause() },
                     onNext = { engine.dispatchNext() },
-                    onPrevious = { engine.dispatchPrevious() }
+                    onPrevious = { engine.dispatchPrevious() },
+                    onSeekTo = { engine.dispatchSeekTo(it) },
+                    onTogglePinSession = { engine.togglePinPackage(it) },
+                    onToggleExcludeSession = { engine.toggleExcludedPackage(it) },
+                    onToggleSelectSession = { engine.toggleSelectedPackage(it) }
                 )
 
                 if (showAppPicker) {
                     AppPickerSheet(
                         filterMode = uiState.filterMode,
                         apps = installedApps,
+                        isLoading = appsLoading,
+                        appCatalog = appCatalog,
                         selectedPackages = uiState.selectedPackages,
                         excludedPackages = uiState.excludedPackages,
                         onToggleSelected = { engine.toggleSelectedPackage(it) },
@@ -102,10 +135,44 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        maybeRedirectToActivePlayer()
+    }
+
     override fun onResume() {
         super.onResume()
         engine.refreshPermissionsAndSettings()
         engine.refreshNow()
+    }
+
+    /**
+     * OriginPlayer's tap handler often launches the owning package's launcher Activity
+     * directly rather than honoring MediaSession.setSessionActivity(). When launched
+     * by SystemUI / OriginPlayer while media is mirrored, jump straight to the real
+     * source player instead of showing Origin Media Island's UI.
+     */
+    private fun maybeRedirectToActivePlayer(): Boolean {
+        if (!app.preferences.tapIslandOpensPlayer) return false
+        val sourcePkg = engine.currentMirroredSourcePackage() ?: return false
+        val refHost = referrer?.host ?: return false
+        val isFromSystemSurface = refHost in SYSTEM_ISLAND_REFERRERS
+        if (!isFromSystemSurface) return false
+
+        val target = packageManager.getLaunchIntentForPackage(sourcePkg)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+        } ?: return false
+
+        val launched = runCatching {
+            startActivity(target)
+            true
+        }.getOrDefault(false)
+        if (launched) {
+            finish()
+            return true
+        }
+        return false
     }
 
     private fun requestNotificationPermission() {
@@ -141,25 +208,12 @@ class MainActivity : ComponentActivity() {
         }.getOrDefault(false)
     }
 
-    private fun loadLaunchableApps(): List<InstalledAppInfo> {
-        val pm = packageManager
-        val launchIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val resolved = pm.queryIntentActivities(launchIntent, 0)
-        return resolved
-            .map { it.activityInfo.packageName }
-            .distinct()
-            .filter { it != packageName }
-            .map { pkg ->
-                val label = runCatching {
-                    val info = pm.getApplicationInfo(pkg, 0)
-                    pm.getApplicationLabel(info).toString()
-                }.getOrDefault(pkg)
-                InstalledAppInfo(
-                    packageName = pkg,
-                    label = label,
-                    isNativeSupported = pkg in NativeSupportedApps.KNOWN_NATIVE_PACKAGES
-                )
-            }
-            .sortedBy { it.label.lowercase() }
+    companion object {
+        private val SYSTEM_ISLAND_REFERRERS = setOf(
+            "com.android.systemui",
+            "com.vivo.musicwidgetmix",
+            "com.vivo.island",
+            "android"
+        )
     }
 }

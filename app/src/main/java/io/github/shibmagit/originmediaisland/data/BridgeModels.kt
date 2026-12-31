@@ -7,10 +7,22 @@ enum class SourceFilterMode {
     SPECIFIC_APPS
 }
 
+enum class AudioKeepAliveMode {
+    CONTINUOUS,
+    PULSE
+}
+
+enum class AppThemeMode {
+    SYSTEM,
+    DARK,
+    LIGHT
+}
+
 data class InstalledAppInfo(
     val packageName: String,
     val label: String,
-    val isNativeSupported: Boolean
+    val isNativeSupported: Boolean,
+    val isLikelyMediaApp: Boolean
 )
 
 data class SessionSummary(
@@ -25,6 +37,7 @@ data class SessionSummary(
     val positionMs: Long,
     val isNativeSupported: Boolean,
     val isSkipped: Boolean,
+    val isPinned: Boolean = false,
     val skipReason: String? = null
 )
 
@@ -41,15 +54,25 @@ data class ActiveMirroredMedia(
     val playbackState: Int,
     val actions: Long,
     val isPlaying: Boolean,
-    val lastUpdateTimeMs: Long
+    val lastUpdateTimeMs: Long,
+    val isTestCard: Boolean = false
+)
+
+data class BridgeEventLog(
+    val timestamp: String,
+    val message: String
 )
 
 data class BridgeUiState(
     val bridgeEnabled: Boolean = true,
     val filterMode: SourceFilterMode = SourceFilterMode.ANY_UNSUPPORTED,
     val autoSkipNative: Boolean = true,
+    val audioMode: AudioKeepAliveMode = AudioKeepAliveMode.CONTINUOUS,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val tapIslandOpensPlayer: Boolean = true,
     val selectedPackages: Set<String> = emptySet(),
     val excludedPackages: Set<String> = emptySet(),
+    val pinnedPackage: String? = null,
     val listenerConnected: Boolean = false,
     val listenerPermissionGranted: Boolean = false,
     val notificationPermissionGranted: Boolean = true,
@@ -57,13 +80,14 @@ data class BridgeUiState(
     val hideWhenSourceInForeground: Boolean = true,
     val sourceAppInForeground: Boolean = false,
     val batteryUnrestricted: Boolean = false,
-    val serviceRunning: Boolean = false,
     val mediaSessionActive: Boolean = false,
+    val suppressedReason: String? = null,
     val sceneRegistrationStatus: String = "Pending",
-    val lastPulseStatus: String = "Not fired yet",
-    val pulseCount: Int = 0,
+    val lastAudioStatus: String = "Idle",
+    val audioEventCount: Int = 0,
     val mirroredMedia: ActiveMirroredMedia? = null,
     val detectedSessions: List<SessionSummary> = emptyList(),
+    val eventLog: List<BridgeEventLog> = emptyList(),
     val lastError: String? = null
 )
 
