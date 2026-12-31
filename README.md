@@ -7,7 +7,14 @@ It works by reading active `MediaSession` updates via Android's standard `Notifi
 ## Screenshots
 
 <p align="center">
-  <img src="docs/screenshots/home.jpg" width="240" alt="Home & Source Filtering" />
+  <img src="docs/screenshots/island-pill.jpg" width="240" alt="Origin Island Pill Active" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/island-expanded.jpg" width="240" alt="Expanded Origin Island Card" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/now-mirroring.jpg" width="240" alt="Now Mirroring Live Controls" />
+</p>
+<p align="center">
+  <img src="docs/screenshots/app-picker.jpg" width="240" alt="App Picker with Real Icons" />
   &nbsp;&nbsp;
   <img src="docs/screenshots/settings.jpg" width="240" alt="Appearance, Audio Mode & Permissions" />
   &nbsp;&nbsp;
