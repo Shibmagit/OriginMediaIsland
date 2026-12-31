@@ -24,6 +24,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
+import android.service.notification.NotificationListenerService
 import androidx.core.content.ContextCompat
 import io.github.shibmagit.originmediaisland.data.ActiveMirroredMedia
 import io.github.shibmagit.originmediaisland.data.AppThemeMode
@@ -136,6 +137,12 @@ class BridgeEngine(
         }
     }
 
+    private val pendingHideRunnable = Runnable {
+        if (_uiState.value.sourceAppInForeground && _uiState.value.mirroredMedia != null) {
+            host?.onHideTemporarily()
+        }
+    }
+
     private val sessionsChangedListener =
         MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
             mainHandler.post {
@@ -218,6 +225,10 @@ class BridgeEngine(
             !testCardActive
         foregroundMonitor.setMonitoring(shouldMonitor)
 
+        if (listenerGranted && host == null) {
+            // Ask Android to rebind the listener automatically if OriginOS dropped it.
+            runCatching { NotificationListenerService.requestRebind(listenerComponent) }
+        }
         if (listenerGranted && !sessionsListenerRegistered && _uiState.value.listenerConnected) {
             startObservingSessions()
         }
@@ -825,8 +836,10 @@ class BridgeEngine(
         _uiState.update { it.copy(sourceAppInForeground = srcInFg) }
 
         if (srcInFg) {
-            host?.onHideTemporarily()
+            mainHandler.removeCallbacks(pendingHideRunnable)
+            mainHandler.postDelayed(pendingHideRunnable, HIDE_DEBOUNCE_MS)
         } else {
+            mainHandler.removeCallbacks(pendingHideRunnable)
             host?.onPublish(mirrored, prefs.audioMode, forceNotify = false, forceAudio = false)
         }
     }
@@ -849,8 +862,9 @@ class BridgeEngine(
 
     private fun applyForegroundVisibility() {
         val media = _uiState.value.mirroredMedia ?: return
+        mainHandler.removeCallbacks(pendingHideRunnable)
         if (_uiState.value.sourceAppInForeground) {
-            host?.onHideTemporarily()
+            mainHandler.postDelayed(pendingHideRunnable, HIDE_DEBOUNCE_MS)
         } else {
             host?.onPublish(media, prefs.audioMode, forceNotify = true, forceAudio = true)
         }
@@ -881,6 +895,7 @@ class BridgeEngine(
     }
 
     private fun clearMirroredSession(keepSuppressedReason: Boolean = false) {
+        mainHandler.removeCallbacks(pendingHideRunnable)
         foregroundMonitor.setMonitoring(false)
         activeSourceController = null
         unknownStateKey = null
@@ -1022,6 +1037,7 @@ class BridgeEngine(
         private const val IDLE_POLL_INTERVAL_MS = 5000L
         private const val UNKNOWN_STATE_STALE_MS = 3 * 60 * 1000L
         private const val TEST_CARD_DURATION_MS = 6_000L
+        private const val HIDE_DEBOUNCE_MS = 180L
         private const val MAX_LOG_ENTRIES = 25
 
         private const val DEFAULT_SAFE_ACTIONS =

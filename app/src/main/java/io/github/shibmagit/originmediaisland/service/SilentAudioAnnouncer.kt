@@ -9,22 +9,28 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import io.github.shibmagit.originmediaisland.data.AudioKeepAliveMode
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 
 /**
  * Registers this package in AudioManager's active playback configurations with
  * zero-volume PCM silence (NO audio focus request, so it never pauses or ducks
- * the real player). Supports both Continuous stream mode (highest OriginOS
- * compatibility) and short Pulse mode (lower battery/audio-daemon overhead).
+ * the real player). Uses generation tokens so an exiting stream thread can
+ * never clobber a newly started stream thread.
  */
 class SilentAudioAnnouncer {
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val generation = AtomicLong(0L)
 
     @Volatile
-    private var streaming = false
     private var streamThread: Thread? = null
     private var lastPulseElapsedMs = 0L
+
+    fun isStreamAlive(): Boolean {
+        val t = streamThread ?: return false
+        return t.isAlive
+    }
 
     fun update(
         playing: Boolean,
@@ -38,7 +44,7 @@ class SilentAudioAnnouncer {
         }
         when (mode) {
             AudioKeepAliveMode.CONTINUOUS -> {
-                if (force) stopInternal()
+                if (!force && isStreamAlive()) return
                 startStreaming(onResult)
             }
             AudioKeepAliveMode.PULSE -> {
@@ -49,7 +55,7 @@ class SilentAudioAnnouncer {
     }
 
     fun stop(onResult: ((ok: Boolean, detail: String) -> Unit)? = null) {
-        val wasActive = streaming || streamThread != null
+        val wasActive = streamThread != null
         stopInternal()
         if (wasActive) {
             onResult?.invoke(false, "Idle")
@@ -57,9 +63,10 @@ class SilentAudioAnnouncer {
     }
 
     private fun startStreaming(onResult: (ok: Boolean, detail: String) -> Unit) {
-        if (streaming) return
-        streaming = true
-        streamThread = Thread({
+        val myGen = generation.incrementAndGet()
+        streamThread?.interrupt()
+
+        val newThread = Thread({
             runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
             var track: AudioTrack? = null
             try {
@@ -89,25 +96,33 @@ class SilentAudioAnnouncer {
 
                 track.setVolume(0f)
                 track.play()
+
+                if (generation.get() != myGen) return@Thread
                 onResult(true, "Silent stream active")
 
                 val silence = ByteArray(minBuf)
-                while (streaming) {
+                while (generation.get() == myGen && !Thread.currentThread().isInterrupted) {
                     val written = track.write(silence, 0, silence.size)
                     if (written < 0) break
                 }
             } catch (t: Throwable) {
-                Log.w(TAG, "Silent stream stopped with error", t)
-                onResult(false, "Stream error: ${t.message ?: t.javaClass.simpleName}")
+                if (generation.get() == myGen) {
+                    Log.w(TAG, "Silent stream stopped with error", t)
+                    onResult(false, "Stream error: ${t.message ?: t.javaClass.simpleName}")
+                }
             } finally {
-                streaming = false
                 runCatching { track?.stop() }
                 runCatching { track?.release() }
+                // Only clear reference if we are still the active generation.
+                if (generation.get() == myGen) {
+                    streamThread = null
+                }
             }
-        }, "OriginMediaIsland-SilentStream").apply {
+        }, "OriginMediaIsland-SilentStream-$myGen").apply {
             isDaemon = true
-            start()
         }
+        streamThread = newThread
+        newThread.start()
     }
 
     private fun firePulseBurst(
@@ -169,7 +184,7 @@ class SilentAudioAnnouncer {
     }
 
     private fun stopInternal() {
-        streaming = false
+        generation.incrementAndGet()
         streamThread?.interrupt()
         streamThread = null
     }

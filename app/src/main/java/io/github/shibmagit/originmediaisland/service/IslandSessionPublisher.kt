@@ -124,13 +124,16 @@ class IslandSessionPublisher(
 
         val modeChanged = audioMode != lastAudioMode
         val playChanged = media.isPlaying != lastPlayingState
-        if (forceAudio || modeChanged || playChanged) {
+        val streamDied = media.isPlaying &&
+            audioMode == AudioKeepAliveMode.CONTINUOUS &&
+            !silentAudio.isStreamAlive()
+        if (forceAudio || modeChanged || playChanged || streamDied) {
             lastAudioMode = audioMode
             lastPlayingState = media.isPlaying
             silentAudio.update(
                 playing = media.isPlaying,
                 mode = audioMode,
-                force = forceAudio
+                force = forceAudio || streamDied
             ) { ok, detail ->
                 engine.updateAudioStatus(ok, detail)
             }

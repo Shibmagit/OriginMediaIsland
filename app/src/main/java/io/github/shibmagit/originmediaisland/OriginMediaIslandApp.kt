@@ -21,5 +21,6 @@ class OriginMediaIslandApp : Application() {
         preferences = BridgePreferences(this)
         appCatalog = AppCatalogRepository(this)
         bridgeEngine = BridgeEngine(this, preferences)
+        bridgeEngine.refreshPermissionsAndSettings()
     }
 }
