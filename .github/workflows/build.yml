@@ -148,16 +148,17 @@ jobs:
 
             | APK | Package ID | Best for |
             | --- | --- | --- |
-            | `OriginMediaIsland-youtubeMusic-v1.0.1.apk` | `com.google.android.apps.youtube.music` | Global / India OriginOS 6 (`W30`) — recommended if YouTube Music is not installed |
-            | `OriginMediaIsland-spotify-v1.0.1.apk` | `com.spotify.music` | Global / India OriginOS 6 (`W30`) — if Spotify is not installed |
-            | `OriginMediaIsland-appleMusic-v1.0.1.apk` | `com.apple.android.music` | Other Global OriginOS ROMs |
-            | `OriginMediaIsland-joox-v1.0.1.apk` | `com.tencent.ibg.joox` | Global fallback |
-            | `OriginMediaIsland-kugouLite-v1.0.1.apk` | `com.kugou.android.lite` | Global / China fallback |
-            | `OriginMediaIsland-luna-v1.0.1.apk` | `com.luna.music` | China OriginOS ROMs |
+            | `OriginMediaIsland-youtubeMusic-v1.0.2.apk` | `com.google.android.apps.youtube.music` | Global / India OriginOS 6 (`W30`) — recommended if YouTube Music is not installed |
+            | `OriginMediaIsland-spotify-v1.0.2.apk` | `com.spotify.music` | Global / India OriginOS 6 (`W30`) — if Spotify is not installed |
+            | `OriginMediaIsland-appleMusic-v1.0.2.apk` | `com.apple.android.music` | Other Global OriginOS ROMs |
+            | `OriginMediaIsland-joox-v1.0.2.apk` | `com.tencent.ibg.joox` | Global fallback |
+            | `OriginMediaIsland-kugouLite-v1.0.2.apk` | `com.kugou.android.lite` | Global / China fallback |
+            | `OriginMediaIsland-luna-v1.0.2.apk` | `com.luna.music` | China OriginOS ROMs |
 
             ### Highlights
             - Instant bound-listener engine (no manual re-announcing, automatic `requestRebind()`)
-            - Auto-hide Origin Island while the active media player is open on screen (optional Usage Access)
+            - Reliable in-app auto-hide (explicit `STATE_STOPPED` transition, `450 ms` debounce, backup re-announce on rapid return)
+            - Generation-safe `SilentAudioAnnouncer` + self-healing stream recovery
             - Tap-to-open real player, live seekbar, one-tap Pin / Exclude, real app icons in picker
             - **Continuous** and **Pulse (Saver)** silent audio modes + screen-off poll pausing for minimal battery drain
             - **System / Dark / Light** theme toggle, 6-second **Send Test Island**, and expandable in-memory event log

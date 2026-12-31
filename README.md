@@ -4,6 +4,16 @@ Universal, no-root Android media bridge for **Vivo / iQOO OriginOS** (**verified
 
 It works by reading active `MediaSession` updates via Android's standard `NotificationListenerService` API and mirroring metadata, album art, playback state, progress/seek, and transport controls under a user-selectable whitelisted package ID.
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/home.jpg" width="240" alt="Home & Source Filtering" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/settings.jpg" width="240" alt="Appearance, Audio Mode & Permissions" />
+  &nbsp;&nbsp;
+  <img src="docs/screenshots/privacy.jpg" width="240" alt="100% On-Device Privacy" />
+</p>
+
 ## Multi-Flavor APKs
 
 All 6 APKs are built from a single Kotlin + Jetpack Compose codebase. Install **one** flavor whose package ID is whitelisted on your ROM and **not** already installed on your device:
