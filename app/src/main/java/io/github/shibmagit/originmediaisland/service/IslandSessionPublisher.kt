@@ -53,14 +53,14 @@ class IslandSessionPublisher(
             setSessionActivity(createOpenIntent(null))
             setMediaButtonReceiver(createMediaButtonReceiverIntent())
             setCallback(object : MediaSession.Callback() {
-                override fun onPlay() = engine.dispatchPlay()
-                override fun onPause() = engine.dispatchPause()
-                override fun onStop() = engine.dispatchStop()
-                override fun onSkipToNext() = engine.dispatchNext()
-                override fun onSkipToPrevious() = engine.dispatchPrevious()
-                override fun onSeekTo(pos: Long) = engine.dispatchSeekTo(pos)
-                override fun onFastForward() = engine.dispatchFastForward()
-                override fun onRewind() = engine.dispatchRewind()
+                override fun onPlay() { engine.dispatchPlay() }
+                override fun onPause() { engine.dispatchPause() }
+                override fun onStop() { engine.dispatchStop() }
+                override fun onSkipToNext() { engine.dispatchNext() }
+                override fun onSkipToPrevious() { engine.dispatchPrevious() }
+                override fun onSeekTo(pos: Long) { engine.dispatchSeekTo(pos) }
+                override fun onFastForward() { engine.dispatchFastForward() }
+                override fun onRewind() { engine.dispatchRewind() }
             })
         }
     }
