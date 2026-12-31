@@ -148,14 +148,16 @@ jobs:
 
             | APK | Package ID | Best for |
             | --- | --- | --- |
-            | `OriginMediaIsland-youtubeMusic-v1.0.2.apk` | `com.google.android.apps.youtube.music` | Global / India OriginOS 6 (`W30`) — recommended if YouTube Music is not installed |
-            | `OriginMediaIsland-spotify-v1.0.2.apk` | `com.spotify.music` | Global / India OriginOS 6 (`W30`) — if Spotify is not installed |
-            | `OriginMediaIsland-appleMusic-v1.0.2.apk` | `com.apple.android.music` | Other Global OriginOS ROMs |
-            | `OriginMediaIsland-joox-v1.0.2.apk` | `com.tencent.ibg.joox` | Global fallback |
-            | `OriginMediaIsland-kugouLite-v1.0.2.apk` | `com.kugou.android.lite` | Global / China fallback |
-            | `OriginMediaIsland-luna-v1.0.2.apk` | `com.luna.music` | China OriginOS ROMs |
+            | `OriginMediaIsland-youtubeMusic-v1.0.3.apk` | `com.google.android.apps.youtube.music` | Global / India OriginOS 6 (`W30`) — recommended if YouTube Music is not installed |
+            | `OriginMediaIsland-spotify-v1.0.3.apk` | `com.spotify.music` | Global / India OriginOS 6 (`W30`) — if Spotify is not installed |
+            | `OriginMediaIsland-appleMusic-v1.0.3.apk` | `com.apple.android.music` | Other Global OriginOS ROMs |
+            | `OriginMediaIsland-joox-v1.0.3.apk` | `com.tencent.ibg.joox` | Global fallback |
+            | `OriginMediaIsland-kugouLite-v1.0.3.apk` | `com.kugou.android.lite` | Global / China fallback |
+            | `OriginMediaIsland-luna-v1.0.3.apk` | `com.luna.music` | China OriginOS ROMs |
 
             ### Highlights
+            - Automatic cold-start & app-switch follow-up kick so OriginPlayer attaches without manual pause/play
+            - Browser-based **Check for updates** button in Diagnostics (still zero `INTERNET` permission)
             - Instant bound-listener engine (no manual re-announcing, automatic `requestRebind()`)
             - Reliable in-app auto-hide (explicit `STATE_STOPPED` transition, `450 ms` debounce, backup re-announce on rapid return)
             - Generation-safe `SilentAudioAnnouncer` + self-healing stream recovery
