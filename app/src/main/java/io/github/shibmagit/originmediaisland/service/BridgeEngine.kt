@@ -140,6 +140,7 @@ class BridgeEngine(
     private val pendingHideRunnable = Runnable {
         if (_uiState.value.sourceAppInForeground && _uiState.value.mirroredMedia != null) {
             host?.onHideTemporarily()
+            logEvent("Card cancelled (player open >${HIDE_DEBOUNCE_MS}ms)")
         }
     }
 
@@ -854,8 +855,8 @@ class BridgeEngine(
         if (shouldHide == _uiState.value.sourceAppInForeground) return
         _uiState.update { it.copy(sourceAppInForeground = shouldHide) }
         logEvent(
-            if (shouldHide) "Hidden — ${mirrored.sourceAppLabel} is open"
-            else "Shown — left ${mirrored.sourceAppLabel}"
+            if (shouldHide) "Player entered foreground"
+            else "Left player — re-posting card"
         )
         applyForegroundVisibility()
     }
@@ -866,7 +867,7 @@ class BridgeEngine(
         if (_uiState.value.sourceAppInForeground) {
             mainHandler.postDelayed(pendingHideRunnable, HIDE_DEBOUNCE_MS)
         } else {
-            host?.onPublish(media, prefs.audioMode, forceNotify = true, forceAudio = true)
+            host?.onPublish(media, prefs.audioMode, forceNotify = true, forceAudio = false)
         }
     }
 
@@ -1037,7 +1038,7 @@ class BridgeEngine(
         private const val IDLE_POLL_INTERVAL_MS = 5000L
         private const val UNKNOWN_STATE_STALE_MS = 3 * 60 * 1000L
         private const val TEST_CARD_DURATION_MS = 6_000L
-        private const val HIDE_DEBOUNCE_MS = 180L
+        private const val HIDE_DEBOUNCE_MS = 450L
         private const val MAX_LOG_ENTRIES = 25
 
         private const val DEFAULT_SAFE_ACTIONS =

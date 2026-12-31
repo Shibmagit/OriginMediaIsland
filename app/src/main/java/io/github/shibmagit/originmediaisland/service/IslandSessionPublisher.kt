@@ -141,16 +141,13 @@ class IslandSessionPublisher(
     }
 
     /**
-     * Temporarily hides Origin Island while the real source app is open on screen,
-     * keeping the MediaSession instance allocated so re-showing on exit is instant.
+     * Temporarily hides Origin Island while the real source app is open on screen.
+     * Keeps MediaSession active and SilentAudioAnnouncer running so OriginOS never
+     * drops the session token — re-showing on exit is an instant notification post.
      */
     fun hideTemporarily() {
         lastNotificationKey = null
-        lastPlayingState = false
-        silentAudio.stop { _, detail -> engine.updateAudioStatus(false, detail) }
         runCatching { notificationManager.cancel(NOTIFICATION_ID) }
-        runCatching { mediaSession?.isActive = false }
-        engine.setMediaSessionActive(false)
     }
 
     fun clear() {
