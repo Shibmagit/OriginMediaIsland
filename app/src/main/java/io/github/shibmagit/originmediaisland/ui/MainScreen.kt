@@ -90,6 +90,7 @@ fun MainScreen(
     onRequestBatteryUnrestricted: () -> Unit,
     onOpenAppDetails: () -> Unit,
     onRefresh: () -> Unit,
+    onForceReannounce: () -> Unit,
     onDismissError: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -204,7 +205,13 @@ fun MainScreen(
             }
 
             item {
-                FlavorIdentityCard()
+                FlavorIdentityCard(
+                    mediaSessionActive = uiState.mediaSessionActive,
+                    sceneRegistrationStatus = uiState.sceneRegistrationStatus,
+                    lastPulseStatus = uiState.lastPulseStatus,
+                    pulseCount = uiState.pulseCount,
+                    onForceReannounce = onForceReannounce
+                )
                 Spacer(modifier = Modifier.height(12.dp))
             }
         }
@@ -831,14 +838,20 @@ private fun SessionRowCard(
 }
 
 @Composable
-private fun FlavorIdentityCard() {
+private fun FlavorIdentityCard(
+    mediaSessionActive: Boolean,
+    sceneRegistrationStatus: String,
+    lastPulseStatus: String,
+    pulseCount: Int,
+    onForceReannounce: () -> Unit
+) {
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = IslandSurface)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
-                text = "Build Identity",
+                text = "Build Identity & OriginOS Diagnostics",
                 style = MaterialTheme.typography.labelSmall,
                 color = IslandTextSecondary
             )
@@ -855,7 +868,39 @@ private fun FlavorIdentityCard() {
                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                 color = IslandCyan
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "MediaSession active: $mediaSessionActive",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (mediaSessionActive) IslandSuccess else IslandTextSecondary
+            )
+            Text(
+                text = "Audio output pulse: $lastPulseStatus ($pulseCount sent)",
+                style = MaterialTheme.typography.labelSmall,
+                color = IslandTextSecondary
+            )
+            Text(
+                text = "Origin scene hook: $sceneRegistrationStatus",
+                style = MaterialTheme.typography.labelSmall,
+                color = IslandTextSecondary
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = IslandAccentSoft,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onForceReannounce)
+            ) {
+                Text(
+                    text = "Re-announce to Origin Island",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFFD6E8FF),
+                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 14.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                 style = MaterialTheme.typography.labelSmall,

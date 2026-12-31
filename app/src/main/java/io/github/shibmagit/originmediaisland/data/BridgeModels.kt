@@ -55,6 +55,10 @@ data class BridgeUiState(
     val notificationPermissionGranted: Boolean = true,
     val batteryUnrestricted: Boolean = false,
     val serviceRunning: Boolean = false,
+    val mediaSessionActive: Boolean = false,
+    val sceneRegistrationStatus: String = "Pending",
+    val lastPulseStatus: String = "Not fired yet",
+    val pulseCount: Int = 0,
     val mirroredMedia: ActiveMirroredMedia? = null,
     val detectedSessions: List<SessionSummary> = emptyList(),
     val lastError: String? = null

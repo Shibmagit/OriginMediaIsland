@@ -71,6 +71,7 @@ class MainActivity : ComponentActivity() {
                         engine.refreshPermissionsAndSettings()
                         engine.refreshNow()
                     },
+                    onForceReannounce = { engine.forceReannounce() },
                     onDismissError = { engine.clearError() },
                     onPlayPause = { engine.dispatchPlayPause() },
                     onNext = { engine.dispatchNext() },

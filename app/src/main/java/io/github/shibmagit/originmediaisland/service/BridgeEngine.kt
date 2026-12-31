@@ -1,12 +1,16 @@
 package io.github.shibmagit.originmediaisland.service
 
 import android.Manifest
+import android.app.UiModeManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.media.AudioAttributes
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -42,8 +46,13 @@ class BridgeEngine(
     private val artExecutor = Executors.newSingleThreadExecutor()
     private val mediaSessionManager =
         context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+    private val audioManager =
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    private val uiModeManager =
+        context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
     private val listenerComponent =
         ComponentName(context, MediaBridgeNotificationListener::class.java)
+    private val silentAudioAnnouncer = SilentAudioAnnouncer()
 
     private val _uiState = MutableStateFlow(
         BridgeUiState(
@@ -61,9 +70,14 @@ class BridgeEngine(
     private val lastActiveTimestamps = ConcurrentHashMap<String, Long>()
 
     private var activeSourceController: MediaController? = null
+    private var lastMirroredTokenHash: Int = 0
+    private var lastKnownPlaying: Boolean = false
+    private var unknownStateKey: String? = null
+    private var unknownStateSinceMs: Long = 0L
     private var lastArtKey: String? = null
     private var cachedArt: Bitmap? = null
     private var sessionsListenerRegistered = false
+    private var pollScheduled = false
 
     private val sessionsChangedListener =
         MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
@@ -71,6 +85,26 @@ class BridgeEngine(
                 onActiveSessionsChanged(controllers.orEmpty())
             }
         }
+
+    private val pollRunnable = object : Runnable {
+        override fun run() {
+            if (!sessionsListenerRegistered || !_uiState.value.listenerConnected) {
+                pollScheduled = false
+                return
+            }
+            runCatching {
+                mediaSessionManager.getActiveSessions(listenerComponent)
+            }.onSuccess { list ->
+                onActiveSessionsChanged(list)
+            }
+            mainHandler.postDelayed(this, POLL_INTERVAL_MS)
+        }
+    }
+
+    fun registerOriginScenes() {
+        val result = OriginSceneRegistrar.registerBestEffort(context)
+        _uiState.update { it.copy(sceneRegistrationStatus = result) }
+    }
 
     fun refreshPermissionsAndSettings() {
         val listenerGranted = isNotificationListenerEnabled()
@@ -107,8 +141,11 @@ class BridgeEngine(
         mainHandler.post {
             _uiState.update { it.copy(listenerConnected = connected, lastError = null) }
             if (connected) {
+                registerOriginScenes()
                 startObservingSessions()
+                ensurePolling()
             } else {
+                stopPolling()
                 stopObservingSessions()
                 clearMirroredSession()
             }
@@ -119,6 +156,10 @@ class BridgeEngine(
         _uiState.update { it.copy(serviceRunning = running) }
     }
 
+    fun setMediaSessionActive(active: Boolean) {
+        _uiState.update { it.copy(mediaSessionActive = active) }
+    }
+
     fun setBridgeEnabled(enabled: Boolean) {
         prefs.bridgeEnabled = enabled
         _uiState.update { it.copy(bridgeEnabled = enabled, lastError = null) }
@@ -126,6 +167,7 @@ class BridgeEngine(
             clearMirroredSession()
             stopBridgeService()
         } else {
+            registerOriginScenes()
             refreshNow()
         }
     }
@@ -166,6 +208,19 @@ class BridgeEngine(
         _uiState.update { it.copy(lastError = null) }
     }
 
+    fun forceReannounce() {
+        mainHandler.post {
+            registerOriginScenes()
+            val media = _uiState.value.mirroredMedia
+            if (media != null) {
+                ensureBridgeServiceStarted(MediaBridgeService.ACTION_FORCE_REANNOUNCE)
+                triggerSilentAudioBurst(force = true)
+            } else {
+                refreshNow()
+            }
+        }
+    }
+
     fun refreshNow() {
         mainHandler.post {
             if (!isNotificationListenerEnabled()) {
@@ -203,6 +258,18 @@ class BridgeEngine(
     fun dispatchFastForward() = activeSourceController?.transportControls?.fastForward()
     fun dispatchRewind() = activeSourceController?.transportControls?.rewind()
 
+    private fun ensurePolling() {
+        if (pollScheduled) return
+        pollScheduled = true
+        mainHandler.postDelayed(pollRunnable, POLL_INTERVAL_MS)
+    }
+
+    private fun stopPolling() {
+        if (!pollScheduled) return
+        mainHandler.removeCallbacks(pollRunnable)
+        pollScheduled = false
+    }
+
     private fun startObservingSessions() {
         if (sessionsListenerRegistered) return
         try {
@@ -214,6 +281,7 @@ class BridgeEngine(
             sessionsListenerRegistered = true
             val initial = mediaSessionManager.getActiveSessions(listenerComponent)
             onActiveSessionsChanged(initial)
+            ensurePolling()
             _uiState.update { it.copy(lastError = null) }
         } catch (se: SecurityException) {
             sessionsListenerRegistered = false
@@ -245,12 +313,9 @@ class BridgeEngine(
     }
 
     private fun onActiveSessionsChanged(controllers: List<MediaController>) {
-        // Filter out our own mirrored session so we never mirror ourselves.
         val externalControllers = controllers.filterNot { isOwnSession(it) }
-
         val activeKeys = externalControllers.map { sessionKey(it) }.toSet()
 
-        // Unregister callbacks for gone sessions.
         val staleKeys = trackedControllers.keys.filterNot { it in activeKeys }
         staleKeys.forEach { key ->
             controllerCallbacks.remove(key)?.let { cb ->
@@ -259,7 +324,6 @@ class BridgeEngine(
             trackedControllers.remove(key)
         }
 
-        // Register callbacks for new sessions.
         externalControllers.forEach { controller ->
             val key = sessionKey(controller)
             if (key !in trackedControllers) {
@@ -294,6 +358,12 @@ class BridgeEngine(
     }
 
     private fun evaluateBestSession() {
+        if (isInCarMode() || isInActiveCall()) {
+            clearMirroredSession()
+            stopBridgeService()
+            return
+        }
+
         val allControllers = trackedControllers.values.toList()
         val summaries = mutableListOf<SessionSummary>()
         val candidates = mutableListOf<MediaController>()
@@ -342,9 +412,20 @@ class BridgeEngine(
         val chosen = if (!prefs.bridgeEnabled || candidates.isEmpty()) {
             null
         } else {
-            candidates.maxWithOrNull(
+            val stickyPlaying = activeSourceController?.let { current ->
+                candidates.firstOrNull { it.sessionToken == current.sessionToken }
+                    ?.takeIf { isPlayingState(it.playbackState?.state) }
+            }
+            stickyPlaying ?: candidates.maxWithOrNull(
                 compareBy<MediaController>(
-                    { if (isPlayingState(it.playbackState?.state)) 3 else if (isActiveOrPlayingState(it.playbackState?.state)) 2 else if (it.playbackState?.state == PlaybackState.STATE_PAUSED) 1 else 0 },
+                    {
+                        when {
+                            isPlayingState(it.playbackState?.state) -> 3
+                            isActiveOrPlayingState(it.playbackState?.state) -> 2
+                            it.playbackState?.state == PlaybackState.STATE_PAUSED -> 1
+                            else -> 0
+                        }
+                    },
                     { if (hasUsefulMetadata(it.metadata)) 1 else 0 },
                     { lastActiveTimestamps[it.packageName] ?: 0L },
                     { if (it.packageName == currentMirroredPkg) 1 else 0 }
@@ -360,11 +441,33 @@ class BridgeEngine(
 
         _uiState.update { it.copy(detectedSessions = sortedSummaries) }
 
-        if (chosen == null || chosen.playbackState?.state == PlaybackState.STATE_STOPPED && !hasUsefulMetadata(chosen.metadata)) {
-            activeSourceController = null
+        if (chosen == null || (chosen.playbackState?.state == PlaybackState.STATE_STOPPED && !hasUsefulMetadata(chosen.metadata))) {
             clearMirroredSession()
             stopBridgeService()
             return
+        }
+
+        if (chosen.playbackState == null) {
+            val md = chosen.metadata
+            val metaKey = "${chosen.packageName}|${extractTitle(md)}|${extractArtist(md)}"
+            val now = SystemClock.elapsedRealtime()
+            if (metaKey != unknownStateKey) {
+                unknownStateKey = metaKey
+                unknownStateSinceMs = now
+            } else if (now - unknownStateSinceMs > UNKNOWN_STATE_STALE_MS) {
+                clearMirroredSession()
+                stopBridgeService()
+                return
+            }
+        } else {
+            unknownStateKey = null
+            unknownStateSinceMs = 0L
+        }
+
+        val tokenHash = chosen.sessionToken.hashCode()
+        if (tokenHash != lastMirroredTokenHash) {
+            lastMirroredTokenHash = tokenHash
+            lastKnownPlaying = false
         }
 
         activeSourceController = chosen
@@ -381,13 +484,14 @@ class BridgeEngine(
         val artist = extractArtist(metadata)
         val album = metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM).orEmpty()
         val durationMs = max(0L, metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L)
-        val stateCode = pbState?.state ?: PlaybackState.STATE_NONE
-        val positionMs = max(0L, pbState?.position ?: 0L)
+        val stateCode = pbState?.state ?: PlaybackState.STATE_PLAYING
+        val positionMs = pbState?.position ?: PlaybackState.PLAYBACK_POSITION_UNKNOWN
         val speed = pbState?.playbackSpeed ?: if (isPlayingState(stateCode)) 1.0f else 0.0f
         val updateTimeMs = pbState?.lastPositionUpdateTime?.takeIf { it > 0L }
             ?: SystemClock.elapsedRealtime()
         val rawActions = pbState?.actions ?: 0L
         val mergedActions = rawActions or DEFAULT_SAFE_ACTIONS
+        val playingNow = isPlayingState(stateCode)
 
         val artKey = buildArtKey(pkg, title, artist, album, metadata)
         val immediateArt = extractEmbeddedArt(metadata)
@@ -411,16 +515,32 @@ class BridgeEngine(
             album = album,
             albumArt = cachedArt,
             durationMs = durationMs,
-            positionMs = positionMs,
+            positionMs = max(0L, positionMs),
             playbackSpeed = speed,
             playbackState = stateCode,
             actions = mergedActions,
-            isPlaying = isPlayingState(stateCode),
+            isPlaying = playingNow,
             lastUpdateTimeMs = updateTimeMs
         )
 
         _uiState.update { it.copy(mirroredMedia = mirrored) }
         ensureBridgeServiceStarted(MediaBridgeService.ACTION_UPDATE)
+
+        if (playingNow && !lastKnownPlaying) {
+            triggerSilentAudioBurst(force = false)
+        }
+        lastKnownPlaying = playingNow
+    }
+
+    private fun triggerSilentAudioBurst(force: Boolean) {
+        silentAudioAnnouncer.announceBurst(force = force) { ok, detail ->
+            _uiState.update { state ->
+                state.copy(
+                    lastPulseStatus = detail,
+                    pulseCount = if (ok) state.pulseCount + 1 else state.pulseCount
+                )
+            }
+        }
     }
 
     private fun loadArtFromUriAsync(expectedKey: String, uriString: String, sourcePkg: String) {
@@ -448,6 +568,10 @@ class BridgeEngine(
 
     private fun clearMirroredSession() {
         activeSourceController = null
+        lastMirroredTokenHash = 0
+        lastKnownPlaying = false
+        unknownStateKey = null
+        unknownStateSinceMs = 0L
         lastArtKey = null
         cachedArt = null
         _uiState.update { it.copy(mirroredMedia = null) }
@@ -471,6 +595,22 @@ class BridgeEngine(
         runCatching {
             context.startService(intent)
         }
+    }
+
+    private fun isInCarMode(): Boolean {
+        return uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_CAR
+    }
+
+    private fun isInActiveCall(): Boolean {
+        val am = audioManager ?: return false
+        if (am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_IN_COMMUNICATION) {
+            return true
+        }
+        return runCatching {
+            am.activePlaybackConfigurations.any {
+                it.audioAttributes.usage == AudioAttributes.USAGE_VOICE_COMMUNICATION
+            }
+        }.getOrDefault(false)
     }
 
     fun isNotificationListenerEnabled(): Boolean {
@@ -572,6 +712,8 @@ class BridgeEngine(
     companion object {
         const val EXTRA_BRIDGE_MARKER = "origin_media_island_bridge_session"
         private const val MAX_ART_PX = 512
+        private const val POLL_INTERVAL_MS = 1500L
+        private const val UNKNOWN_STATE_STALE_MS = 3 * 60 * 1000L
 
         private const val DEFAULT_SAFE_ACTIONS =
             PlaybackState.ACTION_PLAY or

@@ -7,12 +7,14 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.view.KeyEvent
 import io.github.shibmagit.originmediaisland.OriginMediaIslandApp
 import io.github.shibmagit.originmediaisland.R
 import io.github.shibmagit.originmediaisland.data.ActiveMirroredMedia
@@ -26,19 +28,27 @@ class MediaBridgeService : Service() {
     private lateinit var notificationManager: NotificationManager
     private lateinit var mediaSession: MediaSession
     private var isInForeground = false
+    private var lastNotificationKey: String? = null
+    private var lastSourcePkgForActivity: String? = null
 
     override fun onCreate() {
         super.onCreate()
         notificationManager = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         ensureNotificationChannel()
+        engine.registerOriginScenes()
 
         mediaSession = MediaSession(this, SESSION_TAG).apply {
+            setFlags(
+                MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or
+                    MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS
+            )
             setExtras(
                 Bundle().apply {
                     putBoolean(BridgeEngine.EXTRA_BRIDGE_MARKER, true)
                 }
             )
-            setSessionActivity(createOpenAppIntent())
+            setSessionActivity(createSourceOrAppIntent(null))
+            setMediaButtonReceiver(createMediaButtonReceiverIntent())
             setCallback(object : MediaSession.Callback() {
                 override fun onPlay() {
                     engine.dispatchPlay()
@@ -85,13 +95,20 @@ class MediaBridgeService : Service() {
                 deactivateAndStop()
                 return START_NOT_STICKY
             }
+            ACTION_FORCE_REANNOUNCE -> {
+                lastNotificationKey = null
+                val media = engine.uiState.value.mirroredMedia
+                if (media != null) {
+                    syncMediaSessionAndNotification(media, forceNotify = true)
+                }
+            }
             ACTION_UPDATE, null -> {
                 val media = engine.uiState.value.mirroredMedia
                 if (media == null) {
                     deactivateAndStop()
                     return START_NOT_STICKY
                 }
-                syncMediaSessionAndNotification(media)
+                syncMediaSessionAndNotification(media, forceNotify = false)
             }
         }
         return START_STICKY
@@ -100,15 +117,30 @@ class MediaBridgeService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        engine.setMediaSessionActive(false)
         engine.setServiceRunning(false)
         runCatching {
+            mediaSession.setPlaybackState(
+                PlaybackState.Builder()
+                    .setState(PlaybackState.STATE_STOPPED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0f)
+                    .build()
+            )
+            mediaSession.setMetadata(null)
             mediaSession.isActive = false
             mediaSession.release()
         }
         super.onDestroy()
     }
 
-    private fun syncMediaSessionAndNotification(media: ActiveMirroredMedia) {
+    private fun syncMediaSessionAndNotification(
+        media: ActiveMirroredMedia,
+        forceNotify: Boolean
+    ) {
+        if (media.sourcePackage != lastSourcePkgForActivity) {
+            lastSourcePkgForActivity = media.sourcePackage
+            mediaSession.setSessionActivity(createSourceOrAppIntent(media.sourcePackage))
+        }
+
         val metadataBuilder = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, media.title)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, media.artist)
@@ -137,9 +169,15 @@ class MediaBridgeService : Service() {
         mediaSession.setMetadata(metadataBuilder.build())
         mediaSession.setPlaybackState(playbackState)
         mediaSession.isActive = true
+        engine.setMediaSessionActive(true)
+
+        val notifyKey = "${media.sourcePackage}|${media.title}|${media.artist}|${media.isPlaying}|${media.albumArt != null}"
+        if (!forceNotify && isInForeground && notifyKey == lastNotificationKey) {
+            return
+        }
+        lastNotificationKey = notifyKey
 
         val notification = buildMediaNotification(media)
-
         if (!isInForeground) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -157,26 +195,29 @@ class MediaBridgeService : Service() {
     }
 
     private fun buildMediaNotification(media: ActiveMirroredMedia): Notification {
-        val prevAction = Notification.Action.Builder(
-            android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_ctrl_prev),
-            getString(R.string.action_previous),
-            createServiceActionIntent(ACTION_PREV, 1)
-        ).build()
-
-        val playPauseAction = Notification.Action.Builder(
-            android.graphics.drawable.Icon.createWithResource(
-                this,
-                if (media.isPlaying) R.drawable.ic_ctrl_pause else R.drawable.ic_ctrl_play
-            ),
-            getString(if (media.isPlaying) R.string.action_pause else R.string.action_play),
-            createServiceActionIntent(ACTION_PLAY_PAUSE, 2)
-        ).build()
-
-        val nextAction = Notification.Action.Builder(
-            android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_ctrl_next),
-            getString(R.string.action_next),
-            createServiceActionIntent(ACTION_NEXT, 3)
-        ).build()
+        val prevAction = buildMediaKeyAction(
+            R.drawable.ic_ctrl_prev,
+            R.string.action_previous,
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS
+        )
+        val playPauseAction = if (media.isPlaying) {
+            buildMediaKeyAction(
+                R.drawable.ic_ctrl_pause,
+                R.string.action_pause,
+                KeyEvent.KEYCODE_MEDIA_PAUSE
+            )
+        } else {
+            buildMediaKeyAction(
+                R.drawable.ic_ctrl_play,
+                R.string.action_play,
+                KeyEvent.KEYCODE_MEDIA_PLAY
+            )
+        }
+        val nextAction = buildMediaKeyAction(
+            R.drawable.ic_ctrl_next,
+            R.string.action_next,
+            KeyEvent.KEYCODE_MEDIA_NEXT
+        )
 
         val mediaStyle = Notification.MediaStyle()
             .setMediaSession(mediaSession.sessionToken)
@@ -197,7 +238,7 @@ class MediaBridgeService : Service() {
             .setContentTitle(media.title)
             .setContentText(subtitle)
             .setSubText(media.sourceAppLabel)
-            .setContentIntent(createOpenAppIntent())
+            .setContentIntent(mediaSession.controller.sessionActivity)
             .setStyle(mediaStyle)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOnlyAlertOnce(true)
@@ -215,10 +256,36 @@ class MediaBridgeService : Service() {
         return builder.build()
     }
 
+    private fun buildMediaKeyAction(iconRes: Int, labelRes: Int, keyCode: Int): Notification.Action {
+        val intent = Intent(Intent.ACTION_MEDIA_BUTTON)
+            .setClass(this, MediaButtonReceiver::class.java)
+            .putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        val pending = PendingIntent.getBroadcast(
+            this,
+            keyCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return Notification.Action.Builder(
+            Icon.createWithResource(this, iconRes),
+            getString(labelRes),
+            pending
+        ).build()
+    }
+
     private fun deactivateAndStop() {
+        lastNotificationKey = null
+        lastSourcePkgForActivity = null
         runCatching {
+            mediaSession.setPlaybackState(
+                PlaybackState.Builder()
+                    .setState(PlaybackState.STATE_STOPPED, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0f)
+                    .build()
+            )
+            mediaSession.setMetadata(null)
             mediaSession.isActive = false
         }
+        engine.setMediaSessionActive(false)
         if (isInForeground) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             isInForeground = false
@@ -243,23 +310,27 @@ class MediaBridgeService : Service() {
         notificationManager.createNotificationChannel(channel)
     }
 
-    private fun createOpenAppIntent(): PendingIntent {
-        val intent = Intent(this, MainActivity::class.java).apply {
+    private fun createSourceOrAppIntent(sourcePackage: String?): PendingIntent {
+        val launchIntent = sourcePackage?.let {
+            packageManager.getLaunchIntentForPackage(it)
+        } ?: Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
+        val reqCode = sourcePackage?.hashCode() ?: 0
         return PendingIntent.getActivity(
             this,
-            0,
-            intent,
+            reqCode,
+            launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
     }
 
-    private fun createServiceActionIntent(action: String, requestCode: Int): PendingIntent {
-        val intent = Intent(this, MediaBridgeService::class.java).setAction(action)
-        return PendingIntent.getService(
+    private fun createMediaButtonReceiverIntent(): PendingIntent {
+        val intent = Intent(Intent.ACTION_MEDIA_BUTTON)
+            .setClass(this, MediaButtonReceiver::class.java)
+        return PendingIntent.getBroadcast(
             this,
-            requestCode,
+            0,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -271,6 +342,7 @@ class MediaBridgeService : Service() {
         private const val NOTIFICATION_ID = 4107
 
         const val ACTION_UPDATE = "io.github.shibmagit.originmediaisland.ACTION_UPDATE"
+        const val ACTION_FORCE_REANNOUNCE = "io.github.shibmagit.originmediaisland.ACTION_FORCE_REANNOUNCE"
         const val ACTION_STOP = "io.github.shibmagit.originmediaisland.ACTION_STOP"
         const val ACTION_PREV = "io.github.shibmagit.originmediaisland.ACTION_PREV"
         const val ACTION_PLAY_PAUSE = "io.github.shibmagit.originmediaisland.ACTION_PLAY_PAUSE"
