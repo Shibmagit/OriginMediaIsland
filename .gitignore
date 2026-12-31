@@ -1,0 +1,28 @@
+# Gradle & Android Studio
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing & Secrets (NEVER commit!)
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+signing.properties
+keystore.properties
+.env
+
+# OS & misc
+.DS_Store
+Thumbs.db
+*.log
+*.apk
+*.aab
