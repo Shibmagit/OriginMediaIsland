@@ -1,6 +1,6 @@
 # Origin Media Island
 
-Universal, no-root Android media bridge for **Vivo / iQOO OriginOS** that lets **any** unsupported music, audio, podcast, or video player appear natively and be controlled from **Origin Island** and lock screen **OriginPlayer**.
+Universal, no-root Android media bridge for **Vivo / iQOO OriginOS** (**verified on OriginOS 6, forward-compatible with OriginOS 7+**) that lets **any** unsupported music, audio, podcast, or video player appear natively and be controlled from **Origin Island** and lock screen **OriginPlayer**.
 
 It works by reading active `MediaSession` updates via Android's standard `NotificationListenerService` API and mirroring metadata, album art, playback state, progress/seek, and transport controls under a user-selectable whitelisted package ID.
 
@@ -55,7 +55,11 @@ Your privacy is fully respected — **Origin Media Island requests NO `INTERNET`
    - **Unrestricted Battery** & **High Background Power Usage / Autostart** in App Info (recommended so OriginOS doesn't stop the bridge)
 3. Play audio or video in any app — it will automatically mirror into Origin Island and lock screen OriginPlayer.
 
-## CI / Signing
+## OriginOS 7+ Forward Compatibility
+
+Origin Media Island relies on **standard Android APIs** (`NotificationListenerService`, `MediaSession`, `MediaBrowserService`, `Notification.MediaStyle`, `AudioTrack`, and optional `UsageStatsManager`). The single ROM-specific reflection call (`OriginSceneRegistrar`) degrades gracefully inside a `try/catch`. When **OriginOS 7** rolls out, if Vivo changes its supported media package list, adding a new flavor takes only a few lines in `app/build.gradle.kts`.
+
+## CI / Signing & Verification
 
 APKs are built and signed via GitHub Actions using the runner's pre-installed Android `sdkmanager` and PKCS12 signing secrets:
 
@@ -64,4 +68,12 @@ APKs are built and signed via GitHub Actions using the runner's pre-installed An
 - `KEY_ALIAS`
 - `KEY_PASSWORD`
 
-Every artifact APK is verified with `apksigner` (SHA-256) and `aapt2 dump badging`.
+Every release APK is verified with `apksigner` (APK Signature Scheme v2 & v3) and `aapt2 dump badging`, and ships with `SHA256SUMS.txt`.
+
+Expected release signer SHA-256 certificate digest:
+
+```text
+aba3b5213395b43f713af5423a2c0089f04ed50b2ea821f283b0066f89390dfe
+```
+
+*(Install only APKs matching this fingerprint and `SHA256SUMS.txt`.)*

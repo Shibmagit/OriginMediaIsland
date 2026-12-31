@@ -1,12 +1,13 @@
-name: Build & Sign Test APKs
+name: Build, Sign & Release APKs
 
 on:
   push:
     branches: [ main ]
+    tags: [ "v*" ]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-apks:
@@ -96,7 +97,7 @@ jobs:
             assembleKugouLiteRelease \
             assembleLunaRelease
 
-      - name: Verify APK signatures (SHA-256) and package IDs
+      - name: Verify APK signatures (SHA-256), package IDs, and generate checksums
         shell: bash
         run: |
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
@@ -117,15 +118,54 @@ jobs:
             echo "Expected 6 APKs, found $FOUND" >&2
             exit 1
           fi
+          (cd "$RUNNER_TEMP/apks" && sha256sum *.apk > SHA256SUMS.txt)
+          cat "$RUNNER_TEMP/apks/SHA256SUMS.txt"
           ls -lh "$RUNNER_TEMP/apks"
 
-      - name: Upload test APK artifacts
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: OriginMediaIsland-test-apks
-          path: ${{ runner.temp }}/apks/*.apk
+          name: OriginMediaIsland-apks-${{ github.ref_name }}
+          path: ${{ runner.temp }}/apks/*
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Origin Media Island ${{ github.ref_name }}"
+          draft: false
+          prerelease: false
+          files: |
+            ${{ runner.temp }}/apks/*.apk
+            ${{ runner.temp }}/apks/SHA256SUMS.txt
+          body: |
+            Universal, no-root Android media bridge for **Vivo / iQOO OriginOS** (**verified on OriginOS 6, forward-compatible with OriginOS 7+**). Mirrors any unsupported music, audio, podcast, or video player into **Origin Island** and lock screen **OriginPlayer**.
+
+            ### Which APK should I install?
+            Install **one** flavor whose package ID is whitelisted on your ROM and **not** already installed on your phone:
+
+            | APK | Package ID | Best for |
+            | --- | --- | --- |
+            | `OriginMediaIsland-youtubeMusic-v1.0.0.apk` | `com.google.android.apps.youtube.music` | Global / India OriginOS 6 (`W30`) — recommended if YouTube Music is not installed |
+            | `OriginMediaIsland-spotify-v1.0.0.apk` | `com.spotify.music` | Global / India OriginOS 6 (`W30`) — if Spotify is not installed |
+            | `OriginMediaIsland-appleMusic-v1.0.0.apk` | `com.apple.android.music` | Other Global OriginOS ROMs |
+            | `OriginMediaIsland-joox-v1.0.0.apk` | `com.tencent.ibg.joox` | Global fallback |
+            | `OriginMediaIsland-kugouLite-v1.0.0.apk` | `com.kugou.android.lite` | Global / China fallback |
+            | `OriginMediaIsland-luna-v1.0.0.apk` | `com.luna.music` | China OriginOS ROMs |
+
+            ### Highlights
+            - Instant bound-listener engine (no manual re-announcing, automatic `requestRebind()`)
+            - Auto-hide Origin Island while the active media player is open on screen (optional Usage Access)
+            - Tap-to-open real player, live seekbar, one-tap Pin / Exclude, real app icons in picker
+            - **Continuous** and **Pulse (Saver)** silent audio modes + screen-off poll pausing for minimal battery drain
+            - **System / Dark / Light** theme toggle, 6-second **Send Test Island**, and expandable in-memory event log
+
+            ### Privacy & Verification
+            - **Zero `INTERNET` permission**, zero `FOREGROUND_SERVICE` permissions, zero tracking/analytics, 100% on-device.
+            - Verify downloads against `SHA256SUMS.txt` and signer certificate SHA-256:
+              `aba3b5213395b43f713af5423a2c0089f04ed50b2ea821f283b0066f89390dfe`
 
       - name: Clean up temporary keystore
         if: always()
