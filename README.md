@@ -1,6 +1,8 @@
 # Origin Media Island
 
-Universal, no-root Android media bridge for **Vivo / iQOO OriginOS** (**verified on OriginOS 6, forward-compatible with OriginOS 7+**) that lets **any** unsupported music, audio, podcast, or video player appear natively and be controlled from **Origin Island** and lock screen **OriginPlayer**.
+Universal, no-root Android media bridge for **Vivo / iQOO OriginOS** (**verified on OriginOS 6, compatible with OriginOS 7+**) that lets **any** unsupported music, audio, podcast, or video player appear natively and be controlled from **Origin Island** and lock screen **OriginPlayer**.
+
+> **Note:** Some newer **OriginOS 7** builds already support third-party music apps natively on Origin Island. This app is mainly aimed at **OriginOS 6** users (especially **budget / Z-series devices** still on OriginOS 6 or waiting on updates), as well as any **browsers or older players** that still get skipped. If your ROM already shows all your apps natively, you don't need this.
 
 It works by reading active `MediaSession` updates via Android's standard `NotificationListenerService` API and mirroring metadata, album art, playback state, progress/seek, and transport controls under a user-selectable whitelisted package ID.
 
@@ -72,9 +74,11 @@ Your privacy is fully respected — **Origin Media Island requests NO `INTERNET`
    - **Unrestricted Battery** & **High Background Power Usage / Autostart** in App Info (recommended so OriginOS doesn't stop the bridge)
 3. Play audio or video in any app — it will automatically mirror into Origin Island and lock screen OriginPlayer.
 
-## OriginOS 7+ Forward Compatibility
+## OriginOS 7+ Notes
 
-Origin Media Island relies on **standard Android APIs** (`NotificationListenerService`, `MediaSession`, `MediaBrowserService`, `Notification.MediaStyle`, `AudioTrack`, and optional `UsageStatsManager`). The single ROM-specific reflection call (`OriginSceneRegistrar`) degrades gracefully inside a `try/catch`. When **OriginOS 7** rolls out, if Vivo changes its supported media package list, adding a new flavor takes only a few lines in `app/build.gradle.kts`.
+Some **OriginOS 7** builds already allow third-party music apps on Origin Island out of the box — if your phone already handles all your apps natively, you can skip this tool. Origin Media Island stays useful for **OriginOS 6 / budget / Z-series devices** and any **browsers or players** that are still skipped.
+
+Under the hood, it relies on **standard Android APIs** (`NotificationListenerService`, `MediaSession`, `MediaBrowserService`, `Notification.MediaStyle`, `AudioTrack`, and optional `UsageStatsManager`). The single ROM-specific reflection call (`OriginSceneRegistrar`) degrades gracefully inside a `try/catch`, and if any ROM changes its supported package list, adding a new flavor takes only a few lines in `app/build.gradle.kts`.
 
 ## CI / Signing & Verification
 
