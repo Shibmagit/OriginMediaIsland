@@ -2,9 +2,11 @@ package io.github.shibmagit.originmediaisland.service
 
 import android.Manifest
 import android.app.UiModeManager
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -69,6 +71,8 @@ class BridgeEngine(
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val uiModeManager =
         context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+    private val powerManager =
+        context.getSystemService(Context.POWER_SERVICE) as? PowerManager
     private val listenerComponent =
         ComponentName(context, MediaBridgeNotificationListener::class.java)
     private val foregroundMonitor = ForegroundAppMonitor(context) { fgPkg ->
@@ -105,8 +109,22 @@ class BridgeEngine(
     private var cachedArt: Bitmap? = null
     private var sessionsListenerRegistered = false
     private var pollScheduled = false
+    private var screenReceiverRegistered = false
     private var testCardActive = false
     private var lastLoggedMirrorKey: String? = null
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (!sessionsListenerRegistered || !_uiState.value.listenerConnected) return
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> stopPolling()
+                Intent.ACTION_SCREEN_ON -> {
+                    refreshNow()
+                    ensurePolling()
+                }
+            }
+        }
+    }
 
     private val clearTestCardRunnable = Runnable {
         if (testCardActive) {
@@ -127,7 +145,7 @@ class BridgeEngine(
 
     private val pollRunnable = object : Runnable {
         override fun run() {
-            if (!sessionsListenerRegistered || !_uiState.value.listenerConnected) {
+            if (!sessionsListenerRegistered || !_uiState.value.listenerConnected || !isScreenInteractive()) {
                 pollScheduled = false
                 return
             }
@@ -136,7 +154,12 @@ class BridgeEngine(
             }.onSuccess { list ->
                 onActiveSessionsChanged(list)
             }
-            mainHandler.postDelayed(this, POLL_INTERVAL_MS)
+            val nextDelay = if (_uiState.value.mirroredMedia != null) {
+                ACTIVE_POLL_INTERVAL_MS
+            } else {
+                IDLE_POLL_INTERVAL_MS
+            }
+            mainHandler.postDelayed(this, nextDelay)
         }
     }
 
@@ -205,12 +228,14 @@ class BridgeEngine(
             _uiState.update { it.copy(listenerConnected = connected, lastError = null) }
             if (connected) {
                 logEvent("Listener connected")
+                registerScreenReceiver()
                 registerOriginScenes()
                 startObservingSessions()
                 ensurePolling()
             } else {
                 logEvent("Listener disconnected — requesting rebind")
                 stopPolling()
+                unregisterScreenReceiver()
                 stopObservingSessions()
                 clearMirroredSession()
                 host?.onClear()
@@ -466,15 +491,46 @@ class BridgeEngine(
     }
 
     private fun ensurePolling() {
-        if (pollScheduled) return
+        if (pollScheduled || !isScreenInteractive()) return
         pollScheduled = true
-        mainHandler.postDelayed(pollRunnable, POLL_INTERVAL_MS)
+        val initialDelay = if (_uiState.value.mirroredMedia != null) {
+            ACTIVE_POLL_INTERVAL_MS
+        } else {
+            IDLE_POLL_INTERVAL_MS
+        }
+        mainHandler.postDelayed(pollRunnable, initialDelay)
     }
 
     private fun stopPolling() {
         if (!pollScheduled) return
         mainHandler.removeCallbacks(pollRunnable)
         pollScheduled = false
+    }
+
+    private fun isScreenInteractive(): Boolean {
+        return powerManager?.isInteractive ?: true
+    }
+
+    private fun registerScreenReceiver() {
+        if (screenReceiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                context.registerReceiver(screenReceiver, filter)
+            }
+            screenReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterScreenReceiver() {
+        if (!screenReceiverRegistered) return
+        runCatching { context.unregisterReceiver(screenReceiver) }
+        screenReceiverRegistered = false
     }
 
     private fun startObservingSessions() {
@@ -962,7 +1018,8 @@ class BridgeEngine(
     companion object {
         const val EXTRA_BRIDGE_MARKER = "origin_media_island_bridge_session"
         private const val MAX_ART_PX = 512
-        private const val POLL_INTERVAL_MS = 1000L
+        private const val ACTIVE_POLL_INTERVAL_MS = 1000L
+        private const val IDLE_POLL_INTERVAL_MS = 5000L
         private const val UNKNOWN_STATE_STALE_MS = 3 * 60 * 1000L
         private const val TEST_CARD_DURATION_MS = 6_000L
         private const val MAX_LOG_ENTRIES = 25

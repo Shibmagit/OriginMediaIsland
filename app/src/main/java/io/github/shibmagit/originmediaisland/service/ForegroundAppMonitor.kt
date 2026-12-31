@@ -3,17 +3,21 @@ package io.github.shibmagit.originmediaisland.service
 import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 
 /**
  * Lightweight sticky foreground-app tracker backed by UsageStatsManager.
  * Keeps the most recently resumed non-SystemUI package sticky so staying inside
- * the player app for minutes never loses state, and runs only while media is
- * actively mirrored.
+ * the player app for minutes never loses state, runs only while media is actively
+ * mirrored, and pauses automatically while the screen is off.
  */
 class ForegroundAppMonitor(
     private val context: Context,
@@ -22,14 +26,33 @@ class ForegroundAppMonitor(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val usageStatsManager =
         context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+    private val powerManager =
+        context.getSystemService(Context.POWER_SERVICE) as? PowerManager
 
     private var monitoring = false
+    private var receiverRegistered = false
     private var lastForegroundPackage: String? = null
     private var lastEventTimestamp: Long = 0L
 
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(ctx: Context?, intent: Intent?) {
+            if (!monitoring) return
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    mainHandler.removeCallbacks(checkRunnable)
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    mainHandler.removeCallbacks(checkRunnable)
+                    pollOnce(INITIAL_LOOKBACK_MS)
+                    mainHandler.postDelayed(checkRunnable, POLL_INTERVAL_MS)
+                }
+            }
+        }
+    }
+
     private val checkRunnable = object : Runnable {
         override fun run() {
-            if (!monitoring) return
+            if (!monitoring || !isScreenInteractive()) return
             pollOnce(INCREMENTAL_LOOKBACK_MS)
             mainHandler.postDelayed(this, POLL_INTERVAL_MS)
         }
@@ -60,10 +83,14 @@ class ForegroundAppMonitor(
         monitoring = active
         if (active && hasUsageStatsPermission()) {
             lastEventTimestamp = 0L
-            pollOnce(INITIAL_LOOKBACK_MS)
-            mainHandler.postDelayed(checkRunnable, POLL_INTERVAL_MS)
+            registerScreenReceiver()
+            if (isScreenInteractive()) {
+                pollOnce(INITIAL_LOOKBACK_MS)
+                mainHandler.postDelayed(checkRunnable, POLL_INTERVAL_MS)
+            }
         } else {
             mainHandler.removeCallbacks(checkRunnable)
+            unregisterScreenReceiver()
             lastEventTimestamp = 0L
             if (lastForegroundPackage != null) {
                 lastForegroundPackage = null
@@ -73,6 +100,32 @@ class ForegroundAppMonitor(
     }
 
     fun currentPackage(): String? = lastForegroundPackage
+
+    private fun isScreenInteractive(): Boolean {
+        return powerManager?.isInteractive ?: true
+    }
+
+    private fun registerScreenReceiver() {
+        if (receiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                context.registerReceiver(screenReceiver, filter)
+            }
+            receiverRegistered = true
+        }
+    }
+
+    private fun unregisterScreenReceiver() {
+        if (!receiverRegistered) return
+        runCatching { context.unregisterReceiver(screenReceiver) }
+        receiverRegistered = false
+    }
 
     private fun pollOnce(lookbackMs: Long) {
         val usm = usageStatsManager ?: return
