@@ -112,6 +112,7 @@ class BridgeEngine(
     private var pollScheduled = false
     private var screenReceiverRegistered = false
     private var testCardActive = false
+    private var cardHiddenForPlayer = false
     private var lastLoggedMirrorKey: String? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
@@ -138,9 +139,10 @@ class BridgeEngine(
     }
 
     private val pendingHideRunnable = Runnable {
-        if (_uiState.value.sourceAppInForeground && _uiState.value.mirroredMedia != null) {
+        if (_uiState.value.sourceAppInForeground && _uiState.value.mirroredMedia != null && !cardHiddenForPlayer) {
+            cardHiddenForPlayer = true
             host?.onHideTemporarily()
-            logEvent("Card cancelled (player open >${HIDE_DEBOUNCE_MS}ms)")
+            logEvent("Hidden (player open >${HIDE_DEBOUNCE_MS}ms)")
         }
     }
 
@@ -837,9 +839,12 @@ class BridgeEngine(
         _uiState.update { it.copy(sourceAppInForeground = srcInFg) }
 
         if (srcInFg) {
-            mainHandler.removeCallbacks(pendingHideRunnable)
-            mainHandler.postDelayed(pendingHideRunnable, HIDE_DEBOUNCE_MS)
+            if (!cardHiddenForPlayer) {
+                mainHandler.removeCallbacks(pendingHideRunnable)
+                mainHandler.postDelayed(pendingHideRunnable, HIDE_DEBOUNCE_MS)
+            }
         } else {
+            cardHiddenForPlayer = false
             mainHandler.removeCallbacks(pendingHideRunnable)
             host?.onPublish(mirrored, prefs.audioMode, forceNotify = false, forceAudio = false)
         }
@@ -865,9 +870,12 @@ class BridgeEngine(
         val media = _uiState.value.mirroredMedia ?: return
         mainHandler.removeCallbacks(pendingHideRunnable)
         if (_uiState.value.sourceAppInForeground) {
-            mainHandler.postDelayed(pendingHideRunnable, HIDE_DEBOUNCE_MS)
+            if (!cardHiddenForPlayer) {
+                mainHandler.postDelayed(pendingHideRunnable, HIDE_DEBOUNCE_MS)
+            }
         } else {
-            host?.onPublish(media, prefs.audioMode, forceNotify = true, forceAudio = false)
+            cardHiddenForPlayer = false
+            host?.onPublish(media, prefs.audioMode, forceNotify = true, forceAudio = true)
         }
     }
 
@@ -897,6 +905,7 @@ class BridgeEngine(
 
     private fun clearMirroredSession(keepSuppressedReason: Boolean = false) {
         mainHandler.removeCallbacks(pendingHideRunnable)
+        cardHiddenForPlayer = false
         foregroundMonitor.setMonitoring(false)
         activeSourceController = null
         unknownStateKey = null

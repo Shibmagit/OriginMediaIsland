@@ -11,6 +11,9 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.KeyEvent
 import io.github.shibmagit.originmediaisland.R
 import io.github.shibmagit.originmediaisland.data.ActiveMirroredMedia
@@ -26,6 +29,7 @@ class IslandSessionPublisher(
     private val context: Context,
     private val engine: BridgeEngine
 ) {
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val notificationManager =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val silentAudio = SilentAudioAnnouncer()
@@ -35,6 +39,38 @@ class IslandSessionPublisher(
     private var lastSourcePkgForActivity: String? = null
     private var lastPlayingState: Boolean = false
     private var lastAudioMode: AudioKeepAliveMode? = null
+    private var currentlyHidden: Boolean = false
+    private var hiddenAtElapsedMs: Long = 0L
+    private var lastPublishedMedia: ActiveMirroredMedia? = null
+
+    private val backupReannounceRunnable = Runnable {
+        val media = lastPublishedMedia ?: return@Runnable
+        if (currentlyHidden || !media.isPlaying) return@Runnable
+        val session = mediaSession ?: return@Runnable
+        val mode = lastAudioMode ?: return@Runnable
+        // Gentle backup kick after rapid hide->show to bypass OriginOS cooldown.
+        session.isActive = true
+        session.setPlaybackState(
+            PlaybackState.Builder()
+                .setActions(media.actions)
+                .setState(
+                    media.playbackState,
+                    computeFreshPosition(media),
+                    media.playbackSpeed,
+                    SystemClock.elapsedRealtime()
+                )
+                .build()
+        )
+        lastNotificationKey = null
+        runCatching {
+            notificationManager.notify(NOTIFICATION_ID, buildMediaNotification(session, media))
+        }
+        if (mode == AudioKeepAliveMode.CONTINUOUS && !silentAudio.isStreamAlive()) {
+            silentAudio.update(playing = true, mode = mode, force = true) { ok, detail ->
+                engine.updateAudioStatus(ok, detail)
+            }
+        }
+    }
 
     fun create() {
         ensureNotificationChannel()
@@ -96,13 +132,22 @@ class IslandSessionPublisher(
                 .putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, media.albumArt)
         }
 
+        val wasHidden = currentlyHidden
+        val rapidReshow = wasHidden && (SystemClock.elapsedRealtime() - hiddenAtElapsedMs < RAPID_RESHOW_WINDOW_MS)
+        currentlyHidden = false
+        lastPublishedMedia = media
+        mainHandler.removeCallbacks(backupReannounceRunnable)
+
+        val effectiveUpdateTime = if (wasHidden) SystemClock.elapsedRealtime() else media.lastUpdateTimeMs
+        val effectivePos = if (wasHidden) computeFreshPosition(media) else media.positionMs
+
         val playbackState = PlaybackState.Builder()
             .setActions(media.actions)
             .setState(
                 media.playbackState,
-                media.positionMs,
+                effectivePos,
                 media.playbackSpeed,
-                media.lastUpdateTimeMs
+                effectiveUpdateTime
             )
             .build()
 
@@ -113,7 +158,7 @@ class IslandSessionPublisher(
 
         val notifyKey =
             "${media.sourcePackage}|${media.title}|${media.artist}|${media.isPlaying}|${media.albumArt != null}|${media.isTestCard}"
-        if (forceNotify || notifyKey != lastNotificationKey) {
+        if (forceNotify || wasHidden || notifyKey != lastNotificationKey) {
             lastNotificationKey = notifyKey
             runCatching {
                 notificationManager.notify(NOTIFICATION_ID, buildMediaNotification(session, media))
@@ -127,30 +172,46 @@ class IslandSessionPublisher(
         val streamDied = media.isPlaying &&
             audioMode == AudioKeepAliveMode.CONTINUOUS &&
             !silentAudio.isStreamAlive()
-        if (forceAudio || modeChanged || playChanged || streamDied) {
+        if (forceAudio || wasHidden || modeChanged || playChanged || streamDied) {
             lastAudioMode = audioMode
             lastPlayingState = media.isPlaying
             silentAudio.update(
                 playing = media.isPlaying,
                 mode = audioMode,
-                force = forceAudio || streamDied
+                force = forceAudio || wasHidden || streamDied
             ) { ok, detail ->
                 engine.updateAudioStatus(ok, detail)
             }
         }
+
+        if (rapidReshow && media.isPlaying) {
+            mainHandler.postDelayed(backupReannounceRunnable, BACKUP_REANNOUNCE_DELAY_MS)
+        }
     }
 
     /**
-     * Temporarily hides Origin Island while the real source app is open on screen.
-     * Keeps MediaSession active and SilentAudioAnnouncer running so OriginOS never
-     * drops the session token — re-showing on exit is an instant notification post.
+     * Hides Origin Island while the real source app is open on screen.
+     * On OriginOS 6, the pill is gated by MediaSession.isActive + active AudioTrack,
+     * so all three are paused cleanly. Rapid hide->show transitions get a backup
+     * re-announce inside publish() to bypass OriginOS's internal cooldown window.
      */
     fun hideTemporarily() {
+        if (currentlyHidden) return
+        currentlyHidden = true
+        hiddenAtElapsedMs = SystemClock.elapsedRealtime()
+        mainHandler.removeCallbacks(backupReannounceRunnable)
         lastNotificationKey = null
+        lastPlayingState = false
+        silentAudio.stop { _, detail -> engine.updateAudioStatus(false, detail) }
         runCatching { notificationManager.cancel(NOTIFICATION_ID) }
+        runCatching { mediaSession?.isActive = false }
+        engine.setMediaSessionActive(false)
     }
 
     fun clear() {
+        currentlyHidden = false
+        lastPublishedMedia = null
+        mainHandler.removeCallbacks(backupReannounceRunnable)
         lastNotificationKey = null
         lastSourcePkgForActivity = null
         lastPlayingState = false
@@ -304,9 +365,19 @@ class IslandSessionPublisher(
         )
     }
 
+    private fun computeFreshPosition(media: ActiveMirroredMedia): Long {
+        if (!media.isPlaying || media.lastUpdateTimeMs <= 0L) return media.positionMs
+        val elapsed = (SystemClock.elapsedRealtime() - media.lastUpdateTimeMs).coerceAtLeast(0L)
+        val speed = if (media.playbackSpeed > 0f) media.playbackSpeed else 1f
+        val pos = media.positionMs + (elapsed * speed).toLong()
+        return if (media.durationMs > 0L) pos.coerceIn(0L, media.durationMs) else pos
+    }
+
     companion object {
         private const val CHANNEL_ID = "origin_media_island_playback"
         private const val SESSION_TAG = "OriginMediaIslandSession"
         private const val NOTIFICATION_ID = 4107
+        private const val RAPID_RESHOW_WINDOW_MS = 2_500L
+        private const val BACKUP_REANNOUNCE_DELAY_MS = 650L
     }
 }
