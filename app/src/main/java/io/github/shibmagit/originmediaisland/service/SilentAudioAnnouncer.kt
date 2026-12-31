@@ -3,99 +3,103 @@ package io.github.shibmagit.originmediaisland.service
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import android.os.Handler
-import android.os.Looper
-import android.os.SystemClock
 import android.util.Log
-import kotlin.math.max
 
 /**
- * Registers this package briefly in AudioManager's active playback configurations
- * with zero-volume PCM silence and NO audio focus request. OriginOS OriginPlayer
- * watches active USAGE_MEDIA audio output before surfacing a MediaSession card.
+ * Keeps a zero-volume silent USAGE_MEDIA AudioTrack stream active while mirrored
+ * media is playing (with NO audio focus request, so it never pauses or ducks the
+ * real player). OriginOS OriginPlayer checks active AudioPlaybackConfiguration
+ * entries to keep its media card attached to the session.
  */
 class SilentAudioAnnouncer {
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private var lastBurstElapsedMs = 0L
+    @Volatile
+    private var streaming = false
+    private var streamThread: Thread? = null
 
-    fun announceBurst(
-        force: Boolean = false,
+    fun setPlaying(
+        playing: Boolean,
         onResult: (ok: Boolean, detail: String) -> Unit
     ) {
-        val now = SystemClock.elapsedRealtime()
-        if (!force && now - lastBurstElapsedMs < MIN_BURST_INTERVAL_MS) {
-            return
+        if (playing) {
+            startStreaming(onResult)
+        } else {
+            stopStreaming(onResult)
         }
-        lastBurstElapsedMs = now
-
-        playSinglePulse(PULSE_DURATION_MS, onResult)
-        mainHandler.postDelayed({
-            playSinglePulse(PULSE_DURATION_MS) { _, _ -> }
-        }, SECOND_PULSE_DELAY_MS)
     }
 
-    private fun playSinglePulse(
-        durationMs: Int,
-        onResult: (ok: Boolean, detail: String) -> Unit
-    ) {
-        runCatching {
-            val sampleCount = (SAMPLE_RATE * durationMs) / 1000
-            val pcmSilence = ShortArray(sampleCount)
-            val minBufferBytes = AudioTrack.getMinBufferSize(
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            )
-            if (minBufferBytes <= 0) {
-                error("Invalid minBufferSize: $minBufferBytes")
+    fun restartStreaming(onResult: (ok: Boolean, detail: String) -> Unit) {
+        stopStreamingInternal()
+        startStreaming(onResult)
+    }
+
+    private fun startStreaming(onResult: (ok: Boolean, detail: String) -> Unit) {
+        if (streaming) return
+        streaming = true
+        streamThread = Thread({
+            var track: AudioTrack? = null
+            try {
+                val minBuf = AudioTrack.getMinBufferSize(
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(2048)
+
+                track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setSampleRate(SAMPLE_RATE)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(minBuf)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .build()
+
+                track.setVolume(0f)
+                track.play()
+                onResult(true, "Silent stream active")
+
+                val silence = ByteArray(minBuf)
+                while (streaming) {
+                    val written = track.write(silence, 0, silence.size)
+                    if (written < 0) break
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Silent stream stopped with error", t)
+                onResult(false, "Stream error: ${t.message ?: t.javaClass.simpleName}")
+            } finally {
+                streaming = false
+                runCatching { track?.stop() }
+                runCatching { track?.release() }
             }
-            val bufferBytes = max(minBufferBytes, pcmSilence.size * 2)
-
-            val track = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(SAMPLE_RATE)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(bufferBytes)
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .build()
-
-            track.setVolume(0f)
-            track.write(pcmSilence, 0, pcmSilence.size)
-            track.play()
-
-            mainHandler.postDelayed(
-                {
-                    runCatching { track.stop() }
-                    runCatching { track.release() }
-                },
-                durationMs + RELEASE_PADDING_MS
-            )
-            "Pulse OK (${durationMs}ms)"
-        }.onSuccess { detail ->
-            onResult(true, detail)
-        }.onFailure { err ->
-            Log.w(TAG, "Silent audio pulse failed", err)
-            onResult(false, "Pulse failed: ${err.message ?: err.javaClass.simpleName}")
+        }, "OriginMediaIsland-SilentAudio").apply {
+            isDaemon = true
+            start()
         }
+    }
+
+    private fun stopStreaming(onResult: (ok: Boolean, detail: String) -> Unit) {
+        if (!streaming && streamThread == null) return
+        stopStreamingInternal()
+        onResult(false, "Idle")
+    }
+
+    private fun stopStreamingInternal() {
+        streaming = false
+        streamThread?.interrupt()
+        streamThread = null
     }
 
     companion object {
         private const val TAG = "SilentAudioAnnouncer"
-        private const val SAMPLE_RATE = 44100
-        private const val PULSE_DURATION_MS = 800
-        private const val SECOND_PULSE_DELAY_MS = 1200L
-        private const val RELEASE_PADDING_MS = 150L
-        private const val MIN_BURST_INTERVAL_MS = 2500L
+        private const val SAMPLE_RATE = 8000
     }
 }

@@ -214,7 +214,14 @@ class BridgeEngine(
             val media = _uiState.value.mirroredMedia
             if (media != null) {
                 ensureBridgeServiceStarted(MediaBridgeService.ACTION_FORCE_REANNOUNCE)
-                triggerSilentAudioBurst(force = true)
+                silentAudioAnnouncer.restartStreaming { ok, detail ->
+                    _uiState.update { state ->
+                        state.copy(
+                            lastPulseStatus = detail,
+                            pulseCount = if (ok) state.pulseCount + 1 else state.pulseCount
+                        )
+                    }
+                }
             } else {
                 refreshNow()
             }
@@ -526,14 +533,14 @@ class BridgeEngine(
         _uiState.update { it.copy(mirroredMedia = mirrored) }
         ensureBridgeServiceStarted(MediaBridgeService.ACTION_UPDATE)
 
-        if (playingNow && !lastKnownPlaying) {
-            triggerSilentAudioBurst(force = false)
+        if (playingNow != lastKnownPlaying) {
+            updateSilentAudioState(playingNow)
         }
         lastKnownPlaying = playingNow
     }
 
-    private fun triggerSilentAudioBurst(force: Boolean) {
-        silentAudioAnnouncer.announceBurst(force = force) { ok, detail ->
+    private fun updateSilentAudioState(playing: Boolean) {
+        silentAudioAnnouncer.setPlaying(playing) { ok, detail ->
             _uiState.update { state ->
                 state.copy(
                     lastPulseStatus = detail,
@@ -567,6 +574,7 @@ class BridgeEngine(
     }
 
     private fun clearMirroredSession() {
+        updateSilentAudioState(false)
         activeSourceController = null
         lastMirroredTokenHash = 0
         lastKnownPlaying = false

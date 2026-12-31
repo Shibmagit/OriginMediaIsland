@@ -81,7 +81,7 @@ jobs:
             -storepass "$KEYSTORE_PASSWORD" \
             -alias "$KEY_ALIAS" | grep -E "Alias name:|Entry type:|SHA256:"
 
-      - name: Build all 4 signed flavor APKs
+      - name: Build all 6 signed flavor APKs
         shell: bash
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -89,6 +89,8 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           gradle --no-daemon --stacktrace \
+            assembleYoutubeMusicRelease \
+            assembleSpotifyRelease \
             assembleAppleMusicRelease \
             assembleJooxRelease \
             assembleKugouLiteRelease \
@@ -111,8 +113,8 @@ jobs:
             "$APKSIGNER" verify --verbose --print-certs "$apk"
             cp "$apk" "$RUNNER_TEMP/apks/$name"
           done < <(find app/build/outputs/apk -type f -name "*.apk" | sort)
-          if [ "$FOUND" -ne 4 ]; then
-            echo "Expected 4 APKs, found $FOUND" >&2
+          if [ "$FOUND" -ne 6 ]; then
+            echo "Expected 6 APKs, found $FOUND" >&2
             exit 1
           fi
           ls -lh "$RUNNER_TEMP/apks"

@@ -21,8 +21,8 @@ android {
         applicationId = "io.github.shibmagit.originmediaisland"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.1.0-alpha2"
+        versionCode = 3
+        versionName = "0.1.0-alpha3"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -65,6 +65,20 @@ android {
 
     flavorDimensions += "spoofTarget"
     productFlavors {
+        create("youtubeMusic") {
+            dimension = "spoofTarget"
+            applicationId = "com.google.android.apps.youtube.music"
+            buildConfigField("String", "FLAVOR_DISPLAY_NAME", "\"YouTube Music ID\"")
+            buildConfigField("String", "FLAVOR_REGION_TAG", "\"Global/IN W30 Native\"")
+            resValue("string", "flavor_label", "YouTube Music ID")
+        }
+        create("spotify") {
+            dimension = "spoofTarget"
+            applicationId = "com.spotify.music"
+            buildConfigField("String", "FLAVOR_DISPLAY_NAME", "\"Spotify ID\"")
+            buildConfigField("String", "FLAVOR_REGION_TAG", "\"Global/IN W30 Native\"")
+            resValue("string", "flavor_label", "Spotify ID")
+        }
         create("appleMusic") {
             dimension = "spoofTarget"
             applicationId = "com.apple.android.music"

@@ -6,11 +6,13 @@ It works by reading active `MediaSession` updates via Android's standard `Notifi
 
 ## Multi-Flavor APKs
 
-All 4 APKs are built from a single Kotlin + Jetpack Compose codebase. Install **one** flavor whose package ID is **not** already installed on your device:
+All 6 APKs are built from a single Kotlin + Jetpack Compose codebase. Install **one** flavor whose package ID is whitelisted on your ROM and **not** already installed on your device:
 
 | Flavor | Package ID | Notes |
 | --- | --- | --- |
-| `appleMusic` | `com.apple.android.music` | Global OriginOS recommended default |
+| `youtubeMusic` | `com.google.android.apps.youtube.music` | Global / India OriginOS 6 (`W30`) native list |
+| `spotify` | `com.spotify.music` | Global / India OriginOS 6 (`W30`) native list |
+| `appleMusic` | `com.apple.android.music` | Other Global OriginOS ROMs |
 | `joox` | `com.tencent.ibg.joox` | Global fallback |
 | `kugouLite` | `com.kugou.android.lite` | Global / China fallback |
 | `luna` | `com.luna.music` | China OriginOS ROMs |
