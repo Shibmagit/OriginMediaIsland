@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -211,6 +212,10 @@ fun MainScreen(
                             uiState.mirroredMedia?.sourcePackage == session.packageName
                     )
                 }
+            }
+
+            item {
+                PrivacyGuaranteeCard()
             }
 
             item {
@@ -884,6 +889,99 @@ private fun SessionRowCard(
                     color = badgeColor
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PrivacyGuaranteeCard() {
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = IslandSurface)
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(IslandSuccess.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Security,
+                        contentDescription = null,
+                        tint = IslandSuccess,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = "100% On-Device Privacy",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = IslandTextPrimary
+                    )
+                    Text(
+                        text = "No INTERNET permission • Zero tracking or cloud",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = IslandSuccess
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = "Every permission is used strictly on your phone to mirror playback to Origin Island and OriginPlayer. Nothing is stored externally, collected, or sent anywhere.",
+                style = MaterialTheme.typography.bodySmall,
+                color = IslandTextSecondary
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            PrivacyBullet(
+                title = "Notification Access",
+                detail = "Reads active MediaSession controls only — message and notification text is never read or saved."
+            )
+            PrivacyBullet(
+                title = "Usage Access (Optional)",
+                detail = "Checks only whether the active player is open on screen so Origin Island can auto-hide — no history is recorded."
+            )
+            PrivacyBullet(
+                title = "Post Notifications & App List",
+                detail = "Shows the mirrored media card and lists installed apps locally for your source filter."
+            )
+        }
+    }
+}
+
+@Composable
+private fun PrivacyBullet(
+    title: String,
+    detail: String
+) {
+    Row(
+        modifier = Modifier.padding(vertical = 4.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Box(
+            modifier = Modifier
+                .padding(top = 6.dp)
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(IslandSuccess)
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = IslandTextPrimary
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = IslandTextSecondary
+            )
         }
     }
 }

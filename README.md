@@ -26,6 +26,22 @@ All 6 APKs are built from a single Kotlin + Jetpack Compose codebase. Install **
 - **No loop mirroring:** Always ignores its own bridged `MediaSession`.
 - **OriginOS 6 ready:** Built-in checklist for Notification Access, Post Notifications, Unrestricted Battery, and App Info background/autostart settings.
 
+## Privacy & On-Device Guarantee
+
+Your privacy is fully respected — **Origin Media Island requests NO `INTERNET` permission**, so it is technically impossible for this app to send, upload, or sync any data off your phone.
+
+- **100% on-device:** Media metadata, album artwork, and playback state are processed only in memory while mirroring. Nothing is stored, logged remotely, or shared.
+- **Zero tracking:** No analytics, no telemetry, no ads, no accounts, and no background network activity.
+- **Open source & verifiable:** All code is public in this repository and builds are signed via transparent GitHub Actions runs.
+
+| Permission | Why it is needed | What it never does |
+| --- | --- | --- |
+| **Notification Access** *(required)* | Reads active Android `MediaSession` updates and routes play/pause/skip/seek controls back to your player. | Never reads, saves, or forwards message/notification content. |
+| **Post Notifications** *(required)* | Displays the mirrored `MediaStyle` card so Origin Island and OriginPlayer can show playback. | Never posts promotional or unrelated alerts. |
+| **Usage Access** *(optional)* | Checks only whether the active media player is currently open on screen so Origin Island can auto-hide. | Never records or stores your app usage history. |
+| **Unrestricted Battery** *(optional)* | Prevents OriginOS from pausing or killing the bridge while music plays in the background. | Never uses network or wake-locks outside active playback. |
+| **App list (`QUERY_ALL_PACKAGES`)** | Populates the local source filter picker so you can choose or exclude any installed media app. | Never exports or shares your list of installed apps. |
+
 ## Setup on OriginOS
 
 1. Install the APK flavor for a whitelisted package ID you don't already have installed.
