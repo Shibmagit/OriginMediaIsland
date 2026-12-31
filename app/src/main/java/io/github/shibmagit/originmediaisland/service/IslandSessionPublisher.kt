@@ -204,7 +204,22 @@ class IslandSessionPublisher(
         lastPlayingState = false
         silentAudio.stop { _, detail -> engine.updateAudioStatus(false, detail) }
         runCatching { notificationManager.cancel(NOTIFICATION_ID) }
-        runCatching { mediaSession?.isActive = false }
+        // Push explicit STATE_STOPPED before isActive=false so OriginOS 6 reliably
+        // dismisses the pill every time instead of leaving the last STATE_PLAYING stuck.
+        mediaSession?.let { s ->
+            runCatching {
+                s.setPlaybackState(
+                    PlaybackState.Builder()
+                        .setState(
+                            PlaybackState.STATE_STOPPED,
+                            PlaybackState.PLAYBACK_POSITION_UNKNOWN,
+                            0f
+                        )
+                        .build()
+                )
+                s.isActive = false
+            }
+        }
         engine.setMediaSessionActive(false)
     }
 
