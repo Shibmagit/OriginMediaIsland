@@ -38,6 +38,7 @@ class IslandSessionPublisher(
     private var lastNotificationKey: String? = null
     private var lastSourcePkgForActivity: String? = null
     private var lastPlayingState: Boolean = false
+    private var lastSourcePackage: String? = null
     private var lastAudioMode: AudioKeepAliveMode? = null
     private var currentlyHidden: Boolean = false
     private var hiddenAtElapsedMs: Long = 0L
@@ -48,7 +49,8 @@ class IslandSessionPublisher(
         if (currentlyHidden || !media.isPlaying) return@Runnable
         val session = mediaSession ?: return@Runnable
         val mode = lastAudioMode ?: return@Runnable
-        // Gentle backup kick after rapid hide->show to bypass OriginOS cooldown.
+        // Follow-up kick for cold starts / rapid hide->show so OriginPlayer reliably attaches
+        // without the user needing to manually pause and resume.
         session.isActive = true
         session.setPlaybackState(
             PlaybackState.Builder()
@@ -65,7 +67,8 @@ class IslandSessionPublisher(
         runCatching {
             notificationManager.notify(NOTIFICATION_ID, buildMediaNotification(session, media))
         }
-        if (mode == AudioKeepAliveMode.CONTINUOUS && !silentAudio.isStreamAlive()) {
+        val shouldKickAudio = mode == AudioKeepAliveMode.PULSE || !silentAudio.isStreamAlive()
+        if (shouldKickAudio) {
             silentAudio.update(playing = true, mode = mode, force = true) { ok, detail ->
                 engine.updateAudioStatus(ok, detail)
             }
@@ -134,12 +137,17 @@ class IslandSessionPublisher(
 
         val wasHidden = currentlyHidden
         val rapidReshow = wasHidden && (SystemClock.elapsedRealtime() - hiddenAtElapsedMs < RAPID_RESHOW_WINDOW_MS)
+        val coldStartPlaying = media.isPlaying && !lastPlayingState && !wasHidden
+        val sourceChangedPlaying = media.isPlaying && media.sourcePackage != lastSourcePackage && !wasHidden
+        val needsFreshAnnounce = wasHidden || coldStartPlaying || sourceChangedPlaying
         currentlyHidden = false
         lastPublishedMedia = media
-        mainHandler.removeCallbacks(backupReannounceRunnable)
+        if (needsFreshAnnounce || !media.isPlaying) {
+            mainHandler.removeCallbacks(backupReannounceRunnable)
+        }
 
-        val effectiveUpdateTime = if (wasHidden) SystemClock.elapsedRealtime() else media.lastUpdateTimeMs
-        val effectivePos = if (wasHidden) computeFreshPosition(media) else media.positionMs
+        val effectiveUpdateTime = if (needsFreshAnnounce) SystemClock.elapsedRealtime() else media.lastUpdateTimeMs
+        val effectivePos = if (needsFreshAnnounce) computeFreshPosition(media) else media.positionMs
 
         val playbackState = PlaybackState.Builder()
             .setActions(media.actions)
@@ -158,7 +166,7 @@ class IslandSessionPublisher(
 
         val notifyKey =
             "${media.sourcePackage}|${media.title}|${media.artist}|${media.isPlaying}|${media.albumArt != null}|${media.isTestCard}"
-        if (forceNotify || wasHidden || notifyKey != lastNotificationKey) {
+        if (forceNotify || needsFreshAnnounce || notifyKey != lastNotificationKey) {
             lastNotificationKey = notifyKey
             runCatching {
                 notificationManager.notify(NOTIFICATION_ID, buildMediaNotification(session, media))
@@ -172,7 +180,7 @@ class IslandSessionPublisher(
         val streamDied = media.isPlaying &&
             audioMode == AudioKeepAliveMode.CONTINUOUS &&
             !silentAudio.isStreamAlive()
-        if (forceAudio || wasHidden || modeChanged || playChanged || streamDied) {
+        if (forceAudio || wasHidden || sourceChangedPlaying || modeChanged || playChanged || streamDied) {
             lastAudioMode = audioMode
             lastPlayingState = media.isPlaying
             silentAudio.update(
@@ -183,9 +191,14 @@ class IslandSessionPublisher(
                 engine.updateAudioStatus(ok, detail)
             }
         }
+        lastSourcePackage = media.sourcePackage
 
-        if (rapidReshow && media.isPlaying) {
-            mainHandler.postDelayed(backupReannounceRunnable, BACKUP_REANNOUNCE_DELAY_MS)
+        if (media.isPlaying && !media.isTestCard) {
+            when {
+                rapidReshow -> mainHandler.postDelayed(backupReannounceRunnable, RAPID_REANNOUNCE_DELAY_MS)
+                coldStartPlaying || sourceChangedPlaying ->
+                    mainHandler.postDelayed(backupReannounceRunnable, COLD_START_REANNOUNCE_DELAY_MS)
+            }
         }
     }
 
@@ -229,6 +242,7 @@ class IslandSessionPublisher(
         mainHandler.removeCallbacks(backupReannounceRunnable)
         lastNotificationKey = null
         lastSourcePkgForActivity = null
+        lastSourcePackage = null
         lastPlayingState = false
         lastAudioMode = null
         silentAudio.stop { _, detail -> engine.updateAudioStatus(false, detail) }
@@ -393,6 +407,7 @@ class IslandSessionPublisher(
         private const val SESSION_TAG = "OriginMediaIslandSession"
         private const val NOTIFICATION_ID = 4107
         private const val RAPID_RESHOW_WINDOW_MS = 2_500L
-        private const val BACKUP_REANNOUNCE_DELAY_MS = 650L
+        private const val RAPID_REANNOUNCE_DELAY_MS = 650L
+        private const val COLD_START_REANNOUNCE_DELAY_MS = 1_100L
     }
 }

@@ -107,6 +107,13 @@ class MainActivity : ComponentActivity() {
                     },
                     onSendTestIsland = { engine.sendTestIsland() },
                     onForceReannounce = { engine.forceReannounce() },
+                    onCheckUpdates = {
+                        val intent = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://github.com/Shibmagit/OriginMediaIsland/releases/latest")
+                        )
+                        openSettingsSafely(intent)
+                    },
                     onClearLog = { engine.clearEventLog() },
                     onDismissError = { engine.clearError() },
                     onPlayPause = { engine.dispatchPlayPause() },

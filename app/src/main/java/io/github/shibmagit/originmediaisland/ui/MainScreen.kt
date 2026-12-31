@@ -115,6 +115,7 @@ fun MainScreen(
     onRefresh: () -> Unit,
     onSendTestIsland: () -> Unit,
     onForceReannounce: () -> Unit,
+    onCheckUpdates: () -> Unit,
     onClearLog: () -> Unit,
     onDismissError: () -> Unit,
     onPlayPause: () -> Unit,
@@ -282,6 +283,7 @@ fun MainScreen(
                     audioEventCount = uiState.audioEventCount,
                     eventLog = uiState.eventLog,
                     onForceReannounce = onForceReannounce,
+                    onCheckUpdates = onCheckUpdates,
                     onClearLog = onClearLog
                 )
                 Spacer(modifier = Modifier.height(12.dp))
@@ -1336,6 +1338,7 @@ private fun DiagnosticsCard(
     audioEventCount: Int,
     eventLog: List<BridgeEventLog>,
     onForceReannounce: () -> Unit,
+    onCheckUpdates: () -> Unit,
     onClearLog: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
@@ -1437,6 +1440,35 @@ private fun DiagnosticsCard(
                                     color = colors.onSurfaceVariant
                                 )
                             }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = colors.surfaceVariant,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onCheckUpdates)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInNew,
+                                contentDescription = null,
+                                tint = colors.onSurface,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Check for updates",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.onSurface
+                            )
                         }
                     }
 
