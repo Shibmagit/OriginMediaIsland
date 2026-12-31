@@ -32,6 +32,10 @@ class BridgePreferences(context: Context) {
         get() = prefs.getStringSet(KEY_EXCLUDED_PACKAGES, emptySet())?.toSet() ?: emptySet()
         set(value) = prefs.edit().putStringSet(KEY_EXCLUDED_PACKAGES, value.toSet()).apply()
 
+    var hideWhenSourceInForeground: Boolean
+        get() = prefs.getBoolean(KEY_HIDE_WHEN_SOURCE_FG, true)
+        set(value) = prefs.edit().putBoolean(KEY_HIDE_WHEN_SOURCE_FG, value).apply()
+
     companion object {
         private const val PREFS_NAME = "origin_media_island_prefs"
         private const val KEY_BRIDGE_ENABLED = "bridge_enabled"
@@ -39,5 +43,6 @@ class BridgePreferences(context: Context) {
         private const val KEY_AUTO_SKIP_NATIVE = "auto_skip_native"
         private const val KEY_SELECTED_PACKAGES = "selected_packages"
         private const val KEY_EXCLUDED_PACKAGES = "excluded_packages"
+        private const val KEY_HIDE_WHEN_SOURCE_FG = "hide_when_source_foreground"
     }
 }

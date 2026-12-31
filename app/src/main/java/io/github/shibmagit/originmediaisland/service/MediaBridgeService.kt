@@ -95,6 +95,10 @@ class MediaBridgeService : Service() {
                 deactivateAndStop()
                 return START_NOT_STICKY
             }
+            ACTION_HIDE_FOR_FOREGROUND -> {
+                hideForSourceForeground()
+                return START_STICKY
+            }
             ACTION_FORCE_REANNOUNCE -> {
                 lastNotificationKey = null
                 val media = engine.uiState.value.mirroredMedia
@@ -273,6 +277,21 @@ class MediaBridgeService : Service() {
         ).build()
     }
 
+    private fun hideForSourceForeground() {
+        // Keep the service and MediaSession allocated so re-showing on app exit is instant.
+        lastNotificationKey = null
+        runCatching {
+            mediaSession.isActive = false
+        }
+        engine.setMediaSessionActive(false)
+        if (isInForeground) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            isInForeground = false
+        } else {
+            notificationManager.cancel(NOTIFICATION_ID)
+        }
+    }
+
     private fun deactivateAndStop() {
         lastNotificationKey = null
         lastSourcePkgForActivity = null
@@ -343,6 +362,7 @@ class MediaBridgeService : Service() {
 
         const val ACTION_UPDATE = "io.github.shibmagit.originmediaisland.ACTION_UPDATE"
         const val ACTION_FORCE_REANNOUNCE = "io.github.shibmagit.originmediaisland.ACTION_FORCE_REANNOUNCE"
+        const val ACTION_HIDE_FOR_FOREGROUND = "io.github.shibmagit.originmediaisland.ACTION_HIDE_FOR_FOREGROUND"
         const val ACTION_STOP = "io.github.shibmagit.originmediaisland.ACTION_STOP"
         const val ACTION_PREV = "io.github.shibmagit.originmediaisland.ACTION_PREV"
         const val ACTION_PLAY_PAUSE = "io.github.shibmagit.originmediaisland.ACTION_PLAY_PAUSE"

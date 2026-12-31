@@ -3,6 +3,7 @@ package io.github.shibmagit.originmediaisland.service
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Process
 import android.util.Log
 
 /**
@@ -37,13 +38,14 @@ class SilentAudioAnnouncer {
         if (streaming) return
         streaming = true
         streamThread = Thread({
+            runCatching { Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO) }
             var track: AudioTrack? = null
             try {
                 val minBuf = AudioTrack.getMinBufferSize(
                     SAMPLE_RATE,
                     AudioFormat.CHANNEL_OUT_MONO,
                     AudioFormat.ENCODING_PCM_16BIT
-                ).coerceAtLeast(2048)
+                ).coerceAtLeast(1024)
 
                 track = AudioTrack.Builder()
                     .setAudioAttributes(

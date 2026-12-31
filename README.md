@@ -22,6 +22,7 @@ All 6 APKs are built from a single Kotlin + Jetpack Compose codebase. Install **
 - **Universal compatibility:** Works with any media playing or audio streaming app that publishes a standard Android `MediaSession`.
 - **Full playback mirroring:** Title, artist, album, album artwork (embedded or content URI, safely scaled), playback state, live progress/seek bar, and transport controls (`play`, `pause`, `next`, `previous`, `seek`).
 - **Smart source filtering:** Choose **Any unsupported app** (with optional auto-skip for natively supported players and per-app exclusions) or **Selected apps** to bridge only specific apps.
+- **Auto-hide in player app:** Optionally grant **Usage Access** to hide the Origin Island pill while the active source player is open on screen, and show it immediately when you switch away.
 - **No loop mirroring:** Always ignores its own bridged `MediaSession`.
 - **OriginOS 6 ready:** Built-in checklist for Notification Access, Post Notifications, Unrestricted Battery, and App Info background/autostart settings.
 

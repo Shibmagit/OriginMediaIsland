@@ -84,8 +84,10 @@ fun MainScreen(
     onToggleBridge: (Boolean) -> Unit,
     onSelectFilterMode: (SourceFilterMode) -> Unit,
     onToggleAutoSkipNative: (Boolean) -> Unit,
+    onToggleHideInForeground: (Boolean) -> Unit,
     onOpenAppPicker: () -> Unit,
     onOpenNotificationAccess: () -> Unit,
+    onOpenUsageAccess: () -> Unit,
     onRequestNotifications: () -> Unit,
     onRequestBatteryUnrestricted: () -> Unit,
     onOpenAppDetails: () -> Unit,
@@ -145,10 +147,13 @@ fun MainScreen(
                 SourceFilterCard(
                     filterMode = uiState.filterMode,
                     autoSkipNative = uiState.autoSkipNative,
+                    hideInForeground = uiState.hideWhenSourceInForeground,
+                    usageAccessGranted = uiState.usageAccessGranted,
                     selectedCount = uiState.selectedPackages.size,
                     excludedCount = uiState.excludedPackages.size,
                     onSelectFilterMode = onSelectFilterMode,
                     onToggleAutoSkipNative = onToggleAutoSkipNative,
+                    onToggleHideInForeground = onToggleHideInForeground,
                     onOpenAppPicker = onOpenAppPicker
                 )
             }
@@ -157,8 +162,10 @@ fun MainScreen(
                 SetupChecklistCard(
                     listenerGranted = uiState.listenerPermissionGranted,
                     notificationGranted = uiState.notificationPermissionGranted,
+                    usageAccessGranted = uiState.usageAccessGranted,
                     batteryUnrestricted = uiState.batteryUnrestricted,
                     onOpenNotificationAccess = onOpenNotificationAccess,
+                    onOpenUsageAccess = onOpenUsageAccess,
                     onRequestNotifications = onRequestNotifications,
                     onRequestBatteryUnrestricted = onRequestBatteryUnrestricted,
                     onOpenAppDetails = onOpenAppDetails
@@ -199,7 +206,9 @@ fun MainScreen(
                 ) { session ->
                     SessionRowCard(
                         session = session,
-                        isMirrored = uiState.mirroredMedia?.sourcePackage == session.packageName
+                        isMirrored = uiState.mirroredMedia?.sourcePackage == session.packageName,
+                        isHiddenForForeground = uiState.sourceAppInForeground &&
+                            uiState.mirroredMedia?.sourcePackage == session.packageName
                     )
                 }
             }
@@ -550,10 +559,13 @@ private fun NowMirroringCard(
 private fun SourceFilterCard(
     filterMode: SourceFilterMode,
     autoSkipNative: Boolean,
+    hideInForeground: Boolean,
+    usageAccessGranted: Boolean,
     selectedCount: Int,
     excludedCount: Int,
     onSelectFilterMode: (SourceFilterMode) -> Unit,
     onToggleAutoSkipNative: (Boolean) -> Unit,
+    onToggleHideInForeground: (Boolean) -> Unit,
     onOpenAppPicker: () -> Unit
 ) {
     Card(
@@ -615,6 +627,33 @@ private fun SourceFilterCard(
                 }
             }
 
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Hide island when player is open",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = IslandTextPrimary
+                    )
+                    Text(
+                        text = if (usageAccessGranted) {
+                            "Auto-hides while the active media app is on screen."
+                        } else {
+                            "Enable Usage Access below to auto-hide in-app."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = IslandTextSecondary
+                    )
+                }
+                Switch(
+                    checked = hideInForeground,
+                    onCheckedChange = onToggleHideInForeground
+                )
+            }
+
             Spacer(modifier = Modifier.height(10.dp))
             HorizontalDivider(color = IslandSurfaceVariant)
             Spacer(modifier = Modifier.height(6.dp))
@@ -667,8 +706,10 @@ private fun SourceFilterCard(
 private fun SetupChecklistCard(
     listenerGranted: Boolean,
     notificationGranted: Boolean,
+    usageAccessGranted: Boolean,
     batteryUnrestricted: Boolean,
     onOpenNotificationAccess: () -> Unit,
+    onOpenUsageAccess: () -> Unit,
     onRequestNotifications: () -> Unit,
     onRequestBatteryUnrestricted: () -> Unit,
     onOpenAppDetails: () -> Unit
@@ -706,6 +747,13 @@ private fun SetupChecklistCard(
                 subtitle = if (batteryUnrestricted) "Unrestricted" else "Recommended to prevent background kills",
                 done = batteryUnrestricted,
                 onClick = onRequestBatteryUnrestricted
+            )
+            ChecklistRow(
+                icon = Icons.Rounded.Apps,
+                title = "Usage Access (Optional)",
+                subtitle = if (usageAccessGranted) "Enabled — auto-hides island inside player" else "Lets island hide when source app is open",
+                done = usageAccessGranted,
+                onClick = onOpenUsageAccess
             )
             ChecklistRow(
                 icon = Icons.Rounded.Settings,
@@ -773,7 +821,8 @@ private fun ChecklistRow(
 @Composable
 private fun SessionRowCard(
     session: SessionSummary,
-    isMirrored: Boolean
+    isMirrored: Boolean,
+    isHiddenForForeground: Boolean
 ) {
     Card(
         shape = RoundedCornerShape(16.dp),
@@ -810,12 +859,14 @@ private fun SessionRowCard(
             }
             Spacer(modifier = Modifier.width(10.dp))
             val badgeText = when {
+                isMirrored && isHiddenForForeground -> "Hidden (in app)"
                 isMirrored -> "Mirrored"
                 session.isSkipped -> session.skipReason ?: "Skipped"
                 session.isPlaying -> "Playing"
                 else -> "Paused"
             }
             val badgeColor = when {
+                isMirrored && isHiddenForForeground -> IslandTextSecondary
                 isMirrored -> IslandCyan
                 session.isSkipped -> IslandTextSecondary
                 session.isPlaying -> IslandSuccess

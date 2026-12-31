@@ -48,12 +48,21 @@ class MainActivity : ComponentActivity() {
                     onToggleBridge = { engine.setBridgeEnabled(it) },
                     onSelectFilterMode = { engine.setFilterMode(it) },
                     onToggleAutoSkipNative = { engine.setAutoSkipNative(it) },
+                    onToggleHideInForeground = { engine.setHideWhenSourceInForeground(it) },
                     onOpenAppPicker = {
                         installedApps = loadLaunchableApps()
                         showAppPicker = true
                     },
                     onOpenNotificationAccess = {
                         openSettingsSafely(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                    },
+                    onOpenUsageAccess = {
+                        val specific = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+                            data = Uri.parse("package:$packageName")
+                        }
+                        if (!openSettingsSafely(specific)) {
+                            openSettingsSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                        }
                     },
                     onRequestNotifications = {
                         requestNotificationPermission()

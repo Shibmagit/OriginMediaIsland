@@ -53,6 +53,9 @@ class BridgeEngine(
     private val listenerComponent =
         ComponentName(context, MediaBridgeNotificationListener::class.java)
     private val silentAudioAnnouncer = SilentAudioAnnouncer()
+    private val foregroundMonitor = ForegroundAppMonitor(context) { fgPkg ->
+        onForegroundPackageChanged(fgPkg)
+    }
 
     private val _uiState = MutableStateFlow(
         BridgeUiState(
@@ -60,7 +63,8 @@ class BridgeEngine(
             filterMode = prefs.filterMode,
             autoSkipNative = prefs.autoSkipNative,
             selectedPackages = prefs.selectedPackages,
-            excludedPackages = prefs.excludedPackages
+            excludedPackages = prefs.excludedPackages,
+            hideWhenSourceInForeground = prefs.hideWhenSourceInForeground
         )
     )
     val uiState: StateFlow<BridgeUiState> = _uiState.asStateFlow()
@@ -118,6 +122,7 @@ class BridgeEngine(
         }
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val unrestricted = powerManager.isIgnoringBatteryOptimizations(context.packageName)
+        val usageAccess = foregroundMonitor.hasUsageStatsPermission()
 
         _uiState.update {
             it.copy(
@@ -126,11 +131,19 @@ class BridgeEngine(
                 autoSkipNative = prefs.autoSkipNative,
                 selectedPackages = prefs.selectedPackages,
                 excludedPackages = prefs.excludedPackages,
+                hideWhenSourceInForeground = prefs.hideWhenSourceInForeground,
                 listenerPermissionGranted = listenerGranted,
                 notificationPermissionGranted = notificationGranted,
+                usageAccessGranted = usageAccess,
                 batteryUnrestricted = unrestricted
             )
         }
+        foregroundMonitor.setMonitoring(
+            active = prefs.bridgeEnabled &&
+                prefs.hideWhenSourceInForeground &&
+                usageAccess &&
+                _uiState.value.mirroredMedia != null
+        )
 
         if (listenerGranted && !sessionsListenerRegistered) {
             startObservingSessions()
@@ -182,6 +195,20 @@ class BridgeEngine(
         prefs.autoSkipNative = autoSkip
         _uiState.update { it.copy(autoSkipNative = autoSkip) }
         refreshNow()
+    }
+
+    fun setHideWhenSourceInForeground(hide: Boolean) {
+        prefs.hideWhenSourceInForeground = hide
+        _uiState.update { it.copy(hideWhenSourceInForeground = hide) }
+        val active = prefs.bridgeEnabled &&
+            hide &&
+            foregroundMonitor.hasUsageStatsPermission() &&
+            _uiState.value.mirroredMedia != null
+        foregroundMonitor.setMonitoring(active)
+        if (!hide) {
+            _uiState.update { it.copy(sourceAppInForeground = false) }
+        }
+        applyForegroundVisibility()
     }
 
     fun toggleSelectedPackage(packageName: String) {
@@ -531,12 +558,46 @@ class BridgeEngine(
         )
 
         _uiState.update { it.copy(mirroredMedia = mirrored) }
-        ensureBridgeServiceStarted(MediaBridgeService.ACTION_UPDATE)
 
-        if (playingNow != lastKnownPlaying) {
-            updateSilentAudioState(playingNow)
+        val shouldMonitorFg = prefs.bridgeEnabled &&
+            prefs.hideWhenSourceInForeground &&
+            foregroundMonitor.hasUsageStatsPermission()
+        foregroundMonitor.setMonitoring(shouldMonitorFg)
+        val srcInFg = shouldMonitorFg && foregroundMonitor.currentPackage() == pkg
+        _uiState.update { it.copy(sourceAppInForeground = srcInFg) }
+
+        if (srcInFg) {
+            // Keep MediaBridgeService warm in memory while suppressing the island pill.
+            updateSilentAudioState(false)
+            ensureBridgeServiceStarted(MediaBridgeService.ACTION_HIDE_FOR_FOREGROUND)
+        } else {
+            ensureBridgeServiceStarted(MediaBridgeService.ACTION_UPDATE)
+            if (playingNow != lastKnownPlaying) {
+                updateSilentAudioState(playingNow)
+            }
         }
         lastKnownPlaying = playingNow
+    }
+
+    private fun onForegroundPackageChanged(fgPkg: String?) {
+        val mirrored = _uiState.value.mirroredMedia ?: return
+        val shouldHide = prefs.hideWhenSourceInForeground &&
+            foregroundMonitor.hasUsageStatsPermission() &&
+            fgPkg == mirrored.sourcePackage
+        if (shouldHide == _uiState.value.sourceAppInForeground) return
+        _uiState.update { it.copy(sourceAppInForeground = shouldHide) }
+        applyForegroundVisibility()
+    }
+
+    private fun applyForegroundVisibility() {
+        val media = _uiState.value.mirroredMedia ?: return
+        if (_uiState.value.sourceAppInForeground) {
+            updateSilentAudioState(false)
+            ensureBridgeServiceStarted(MediaBridgeService.ACTION_HIDE_FOR_FOREGROUND)
+        } else {
+            ensureBridgeServiceStarted(MediaBridgeService.ACTION_FORCE_REANNOUNCE)
+            updateSilentAudioState(media.isPlaying)
+        }
     }
 
     private fun updateSilentAudioState(playing: Boolean) {
@@ -574,6 +635,7 @@ class BridgeEngine(
     }
 
     private fun clearMirroredSession() {
+        foregroundMonitor.setMonitoring(false)
         updateSilentAudioState(false)
         activeSourceController = null
         lastMirroredTokenHash = 0
@@ -582,7 +644,7 @@ class BridgeEngine(
         unknownStateSinceMs = 0L
         lastArtKey = null
         cachedArt = null
-        _uiState.update { it.copy(mirroredMedia = null) }
+        _uiState.update { it.copy(mirroredMedia = null, sourceAppInForeground = false) }
     }
 
     private fun ensureBridgeServiceStarted(action: String) {
@@ -720,7 +782,7 @@ class BridgeEngine(
     companion object {
         const val EXTRA_BRIDGE_MARKER = "origin_media_island_bridge_session"
         private const val MAX_ART_PX = 512
-        private const val POLL_INTERVAL_MS = 1500L
+        private const val POLL_INTERVAL_MS = 1000L
         private const val UNKNOWN_STATE_STALE_MS = 3 * 60 * 1000L
 
         private const val DEFAULT_SAFE_ACTIONS =
