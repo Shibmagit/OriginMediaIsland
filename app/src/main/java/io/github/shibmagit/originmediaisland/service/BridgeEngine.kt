@@ -911,7 +911,7 @@ class BridgeEngine(
             }
         } else {
             cardHiddenForPlayer = false
-            host?.onPublish(media, prefs.audioMode, forceNotify = true, forceAudio = true)
+            host?.onPublish(media, prefs.audioMode, shouldPostNotification(), forceNotify = true, forceAudio = true)
         }
     }
 
