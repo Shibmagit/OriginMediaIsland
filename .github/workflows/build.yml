@@ -149,14 +149,19 @@ jobs:
 
             | APK | Package ID | Best for |
             | --- | --- | --- |
-            | `OriginMediaIsland-youtubeMusic-v1.0.3.apk` | `com.google.android.apps.youtube.music` | Global / India OriginOS 6 (`W30`) — recommended if YouTube Music is not installed |
-            | `OriginMediaIsland-spotify-v1.0.3.apk` | `com.spotify.music` | Global / India OriginOS 6 (`W30`) — if Spotify is not installed |
-            | `OriginMediaIsland-appleMusic-v1.0.3.apk` | `com.apple.android.music` | Other Global OriginOS ROMs |
-            | `OriginMediaIsland-joox-v1.0.3.apk` | `com.tencent.ibg.joox` | Global fallback |
-            | `OriginMediaIsland-kugouLite-v1.0.3.apk` | `com.kugou.android.lite` | Global / China fallback |
-            | `OriginMediaIsland-luna-v1.0.3.apk` | `com.luna.music` | China OriginOS ROMs |
+            | `OriginMediaIsland-youtubeMusic-v1.0.4.apk` | `com.google.android.apps.youtube.music` | Global / India OriginOS 6 (`W30`) — recommended if YouTube Music is not installed |
+            | `OriginMediaIsland-spotify-v1.0.4.apk` | `com.spotify.music` | Global / India OriginOS 6 (`W30`) — if Spotify is not installed |
+            | `OriginMediaIsland-appleMusic-v1.0.4.apk` | `com.apple.android.music` | Other Global OriginOS ROMs |
+            | `OriginMediaIsland-joox-v1.0.4.apk` | `com.tencent.ibg.joox` | Global fallback |
+            | `OriginMediaIsland-kugouLite-v1.0.4.apk` | `com.kugou.android.lite` | Global / China fallback |
+            | `OriginMediaIsland-luna-v1.0.4.apk` | `com.luna.music` | China OriginOS ROMs |
+            | `OriginMediaIsland-kuwo-v1.0.4.apk` | `cn.kuwo.player` | China OriginOS fallback |
 
             ### Highlights
+            - **CN ROM Bare-Session Mode** (`Auto` / `Global` / `China`) — skips the `MediaStyle` notification on China ROMs so CN OriginOS 6/7 OriginPlayer picks up bare sessions cleanly
+            - **New `kuwo` flavor (`cn.kuwo.player`)** — extra non-conflicting China ROM fallback (7 signed APKs total)
+            - **In-app ROM Whitelist & Region Check** — read-only check inside Diagnostics (no root, no ADB, no extra permissions) showing whether your installed flavor matches your ROM
+            - **Quick Settings Tile** — 1-tap Pause / Resume straight from Control Center
             - Automatic cold-start & app-switch follow-up kick so OriginPlayer attaches without manual pause/play
             - Browser-based **Check for updates** button in Diagnostics (still zero `INTERNET` permission)
             - Instant bound-listener engine (no manual re-announcing, automatic `requestRebind()`)
