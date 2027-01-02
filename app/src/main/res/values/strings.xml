@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Origin Media Island</string>
+    <string name="tile_label">Media Island</string>
     <string name="notification_listener_label">Origin Media Island Bridge</string>
     <string name="channel_bridge_name">Media Island Bridge</string>
     <string name="channel_bridge_desc">Mirrors active media playback controls and metadata to Origin Island and OriginPlayer.</string>

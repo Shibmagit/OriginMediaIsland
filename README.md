@@ -25,7 +25,7 @@ It works by reading active `MediaSession` updates via Android's standard `Notifi
 
 ## Multi-Flavor APKs
 
-All 6 APKs are built from a single Kotlin + Jetpack Compose codebase. Install **one** flavor whose package ID is whitelisted on your ROM and **not** already installed on your device:
+All 7 APKs are built from a single Kotlin + Jetpack Compose codebase. Install **one** flavor whose package ID is whitelisted on your ROM and **not** already installed on your device:
 
 | Flavor | Package ID | Notes |
 | --- | --- | --- |
@@ -35,6 +35,9 @@ All 6 APKs are built from a single Kotlin + Jetpack Compose codebase. Install **
 | `joox` | `com.tencent.ibg.joox` | Global fallback |
 | `kugouLite` | `com.kugou.android.lite` | Global / China fallback |
 | `luna` | `com.luna.music` | China OriginOS ROMs |
+| `kuwo` | `cn.kuwo.player` | China OriginOS fallback |
+
+> **Install conflict ("A newer version is installed by another user")?** That means the matching app or another spoof/clone is already installed in your main profile, App Clone, Work Profile, or Private Space. Uninstall it for all users, or pick a different flavor APK above.
 
 ## Features
 

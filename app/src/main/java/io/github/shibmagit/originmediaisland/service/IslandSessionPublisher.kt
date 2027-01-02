@@ -40,6 +40,7 @@ class IslandSessionPublisher(
     private var lastPlayingState: Boolean = false
     private var lastSourcePackage: String? = null
     private var lastAudioMode: AudioKeepAliveMode? = null
+    private var lastUseNotification: Boolean = true
     private var currentlyHidden: Boolean = false
     private var hiddenAtElapsedMs: Long = 0L
     private var lastPublishedMedia: ActiveMirroredMedia? = null
@@ -64,8 +65,10 @@ class IslandSessionPublisher(
                 .build()
         )
         lastNotificationKey = null
-        runCatching {
-            notificationManager.notify(NOTIFICATION_ID, buildMediaNotification(session, media))
+        if (lastUseNotification) {
+            runCatching {
+                notificationManager.notify(NOTIFICATION_ID, buildMediaNotification(session, media))
+            }
         }
         val shouldKickAudio = mode == AudioKeepAliveMode.PULSE || !silentAudio.isStreamAlive()
         if (shouldKickAudio) {
@@ -107,6 +110,7 @@ class IslandSessionPublisher(
     fun publish(
         media: ActiveMirroredMedia,
         audioMode: AudioKeepAliveMode,
+        useNotification: Boolean = true,
         forceNotify: Boolean = false,
         forceAudio: Boolean = false
     ) {
@@ -164,9 +168,16 @@ class IslandSessionPublisher(
         session.isActive = true
         engine.setMediaSessionActive(true)
 
+        val notifyModeChanged = useNotification != lastUseNotification
+        lastUseNotification = useNotification
         val notifyKey =
             "${media.sourcePackage}|${media.title}|${media.artist}|${media.isPlaying}|${media.albumArt != null}|${media.isTestCard}"
-        if (forceNotify || needsFreshAnnounce || notifyKey != lastNotificationKey) {
+        if (!useNotification) {
+            if (notifyModeChanged || lastNotificationKey != null) {
+                lastNotificationKey = null
+                runCatching { notificationManager.cancel(NOTIFICATION_ID) }
+            }
+        } else if (forceNotify || wasHidden || notifyModeChanged || needsFreshAnnounce || notifyKey != lastNotificationKey) {
             lastNotificationKey = notifyKey
             runCatching {
                 notificationManager.notify(NOTIFICATION_ID, buildMediaNotification(session, media))

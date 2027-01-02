@@ -82,7 +82,7 @@ jobs:
             -storepass "$KEYSTORE_PASSWORD" \
             -alias "$KEY_ALIAS" | grep -E "Alias name:|Entry type:|SHA256:"
 
-      - name: Build all 6 signed flavor APKs
+      - name: Build all 7 signed flavor APKs
         shell: bash
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -95,7 +95,8 @@ jobs:
             assembleAppleMusicRelease \
             assembleJooxRelease \
             assembleKugouLiteRelease \
-            assembleLunaRelease
+            assembleLunaRelease \
+            assembleKuwoRelease
 
       - name: Verify APK signatures (SHA-256), package IDs, and generate checksums
         shell: bash
@@ -114,8 +115,8 @@ jobs:
             "$APKSIGNER" verify --verbose --print-certs "$apk"
             cp "$apk" "$RUNNER_TEMP/apks/$name"
           done < <(find app/build/outputs/apk -type f -name "*.apk" | sort)
-          if [ "$FOUND" -ne 6 ]; then
-            echo "Expected 6 APKs, found $FOUND" >&2
+          if [ "$FOUND" -ne 7 ]; then
+            echo "Expected 7 APKs, found $FOUND" >&2
             exit 1
           fi
           (cd "$RUNNER_TEMP/apks" && sha256sum *.apk > SHA256SUMS.txt)

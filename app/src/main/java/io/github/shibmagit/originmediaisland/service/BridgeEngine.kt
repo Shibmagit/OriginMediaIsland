@@ -33,6 +33,7 @@ import io.github.shibmagit.originmediaisland.data.BridgeEventLog
 import io.github.shibmagit.originmediaisland.data.BridgePreferences
 import io.github.shibmagit.originmediaisland.data.BridgeUiState
 import io.github.shibmagit.originmediaisland.data.NativeSupportedApps
+import io.github.shibmagit.originmediaisland.data.RomDeliveryMode
 import io.github.shibmagit.originmediaisland.data.SessionSummary
 import io.github.shibmagit.originmediaisland.data.SourceFilterMode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +56,7 @@ class BridgeEngine(
         fun onPublish(
             media: ActiveMirroredMedia,
             audioMode: AudioKeepAliveMode,
+            useNotification: Boolean,
             forceNotify: Boolean,
             forceAudio: Boolean
         )
@@ -87,6 +89,8 @@ class BridgeEngine(
             autoSkipNative = prefs.autoSkipNative,
             audioMode = prefs.audioMode,
             themeMode = prefs.themeMode,
+            romDeliveryMode = prefs.romDeliveryMode,
+            effectivePostNotification = shouldPostNotification(prefs.romDeliveryMode),
             tapIslandOpensPlayer = prefs.tapIslandOpensPlayer,
             selectedPackages = prefs.selectedPackages,
             excludedPackages = prefs.excludedPackages,
@@ -202,6 +206,8 @@ class BridgeEngine(
         val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val unrestricted = powerManager.isIgnoringBatteryOptimizations(context.packageName)
         val usageAccess = foregroundMonitor.hasUsageStatsPermission()
+        val romReport = RomCompat.inspect(context)
+        val useNotif = shouldPostNotification(prefs.romDeliveryMode, romReport.isGlobalRom)
 
         _uiState.update {
             it.copy(
@@ -210,6 +216,9 @@ class BridgeEngine(
                 autoSkipNative = prefs.autoSkipNative,
                 audioMode = prefs.audioMode,
                 themeMode = prefs.themeMode,
+                romDeliveryMode = prefs.romDeliveryMode,
+                effectivePostNotification = useNotif,
+                romReport = romReport,
                 tapIslandOpensPlayer = prefs.tapIslandOpensPlayer,
                 selectedPackages = prefs.selectedPackages,
                 excludedPackages = prefs.excludedPackages,
@@ -316,7 +325,34 @@ class BridgeEngine(
         logEvent("Audio mode: ${mode.name}")
         val media = _uiState.value.mirroredMedia
         if (media != null && !_uiState.value.sourceAppInForeground) {
-            host?.onPublish(media, mode, forceNotify = false, forceAudio = true)
+            host?.onPublish(media, mode, shouldPostNotification(), forceNotify = false, forceAudio = true)
+        }
+    }
+
+    fun setRomDeliveryMode(mode: RomDeliveryMode) {
+        prefs.romDeliveryMode = mode
+        val useNotif = shouldPostNotification(mode)
+        _uiState.update {
+            it.copy(
+                romDeliveryMode = mode,
+                effectivePostNotification = useNotif
+            )
+        }
+        logEvent("ROM delivery mode: ${mode.name} (notif=$useNotif)")
+        val media = _uiState.value.mirroredMedia
+        if (media != null && !_uiState.value.sourceAppInForeground) {
+            host?.onPublish(media, prefs.audioMode, useNotif, forceNotify = true, forceAudio = false)
+        }
+    }
+
+    private fun shouldPostNotification(
+        mode: RomDeliveryMode = prefs.romDeliveryMode,
+        detectedGlobal: Boolean = RomCompat.isGlobalRom()
+    ): Boolean {
+        return when (mode) {
+            RomDeliveryMode.AUTO -> detectedGlobal
+            RomDeliveryMode.GLOBAL_NOTIFICATION -> true
+            RomDeliveryMode.CHINA_BARE_SESSION -> false
         }
     }
 
@@ -407,7 +443,7 @@ class BridgeEngine(
                     suppressedReason = null
                 )
             }
-            host?.onPublish(testMedia, prefs.audioMode, forceNotify = true, forceAudio = true)
+            host?.onPublish(testMedia, prefs.audioMode, shouldPostNotification(), forceNotify = true, forceAudio = true)
             logEvent("Test island card sent (6s)")
             mainHandler.postDelayed(clearTestCardRunnable, TEST_CARD_DURATION_MS)
         }
@@ -419,7 +455,7 @@ class BridgeEngine(
             val media = _uiState.value.mirroredMedia
             if (media != null && host != null) {
                 _uiState.update { it.copy(sourceAppInForeground = false) }
-                host?.onPublish(media, prefs.audioMode, forceNotify = true, forceAudio = true)
+                host?.onPublish(media, prefs.audioMode, shouldPostNotification(), forceNotify = true, forceAudio = true)
                 logEvent("Re-announced ${media.sourceAppLabel}")
             } else {
                 refreshNow()
@@ -846,7 +882,7 @@ class BridgeEngine(
         } else {
             cardHiddenForPlayer = false
             mainHandler.removeCallbacks(pendingHideRunnable)
-            host?.onPublish(mirrored, prefs.audioMode, forceNotify = false, forceAudio = false)
+            host?.onPublish(mirrored, prefs.audioMode, shouldPostNotification(), forceNotify = false, forceAudio = false)
         }
     }
 
@@ -895,7 +931,7 @@ class BridgeEngine(
                         val updated = _uiState.value.mirroredMedia?.copy(albumArt = loaded)
                         _uiState.update { state -> state.copy(mirroredMedia = updated) }
                         if (updated != null && !_uiState.value.sourceAppInForeground) {
-                            host?.onPublish(updated, prefs.audioMode, forceNotify = true, forceAudio = false)
+                            host?.onPublish(updated, prefs.audioMode, shouldPostNotification(), forceNotify = true, forceAudio = false)
                         }
                     }
                 }

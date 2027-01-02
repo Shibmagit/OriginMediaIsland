@@ -40,6 +40,14 @@ class BridgePreferences(context: Context) {
         }
         set(value) = prefs.edit().putString(KEY_THEME_MODE, value.name).apply()
 
+    var romDeliveryMode: RomDeliveryMode
+        get() {
+            val raw = prefs.getString(KEY_ROM_DELIVERY_MODE, RomDeliveryMode.AUTO.name)
+            return runCatching { RomDeliveryMode.valueOf(raw ?: "") }
+                .getOrDefault(RomDeliveryMode.AUTO)
+        }
+        set(value) = prefs.edit().putString(KEY_ROM_DELIVERY_MODE, value.name).apply()
+
     var tapIslandOpensPlayer: Boolean
         get() = prefs.getBoolean(KEY_TAP_OPENS_PLAYER, true)
         set(value) = prefs.edit().putBoolean(KEY_TAP_OPENS_PLAYER, value).apply()
@@ -63,6 +71,7 @@ class BridgePreferences(context: Context) {
         private const val KEY_AUTO_SKIP_NATIVE = "auto_skip_native"
         private const val KEY_AUDIO_MODE = "audio_mode"
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_ROM_DELIVERY_MODE = "rom_delivery_mode"
         private const val KEY_TAP_OPENS_PLAYER = "tap_opens_player"
         private const val KEY_SELECTED_PACKAGES = "selected_packages"
         private const val KEY_EXCLUDED_PACKAGES = "excluded_packages"

@@ -56,10 +56,11 @@ class MediaBridgeNotificationListener : NotificationListenerService(), BridgeEng
     override fun onPublish(
         media: ActiveMirroredMedia,
         audioMode: AudioKeepAliveMode,
+        useNotification: Boolean,
         forceNotify: Boolean,
         forceAudio: Boolean
     ) {
-        publisher?.publish(media, audioMode, forceNotify, forceAudio)
+        publisher?.publish(media, audioMode, useNotification, forceNotify, forceAudio)
     }
 
     override fun onHideTemporarily() {

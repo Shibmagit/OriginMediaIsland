@@ -18,6 +18,21 @@ enum class AppThemeMode {
     LIGHT
 }
 
+enum class RomDeliveryMode {
+    AUTO,
+    GLOBAL_NOTIFICATION,
+    CHINA_BARE_SESSION
+}
+
+data class RomWhitelistReport(
+    val isGlobalRom: Boolean = true,
+    val regionLabel: String = "Unknown",
+    val sourceKey: String? = null,
+    val supportedPackages: List<String> = emptyList(),
+    val currentFlavorMatches: Boolean? = null,
+    val recommendedFlavors: List<String> = emptyList()
+)
+
 data class InstalledAppInfo(
     val packageName: String,
     val label: String,
@@ -69,6 +84,9 @@ data class BridgeUiState(
     val autoSkipNative: Boolean = true,
     val audioMode: AudioKeepAliveMode = AudioKeepAliveMode.CONTINUOUS,
     val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    val romDeliveryMode: RomDeliveryMode = RomDeliveryMode.AUTO,
+    val effectivePostNotification: Boolean = true,
+    val romReport: RomWhitelistReport = RomWhitelistReport(),
     val tapIslandOpensPlayer: Boolean = true,
     val selectedPackages: Set<String> = emptySet(),
     val excludedPackages: Set<String> = emptySet(),

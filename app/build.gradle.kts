@@ -21,8 +21,8 @@ android {
         applicationId = "io.github.shibmagit.originmediaisland"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
-        versionName = "1.0.3"
+        versionCode = 14
+        versionName = "1.0.4-test1"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -106,6 +106,13 @@ android {
             buildConfigField("String", "FLAVOR_DISPLAY_NAME", "\"Luna Music ID\"")
             buildConfigField("String", "FLAVOR_REGION_TAG", "\"China OriginOS\"")
             resValue("string", "flavor_label", "Luna Music ID")
+        }
+        create("kuwo") {
+            dimension = "spoofTarget"
+            applicationId = "cn.kuwo.player"
+            buildConfigField("String", "FLAVOR_DISPLAY_NAME", "\"Kuwo Music ID\"")
+            buildConfigField("String", "FLAVOR_REGION_TAG", "\"China OriginOS Fallback\"")
+            resValue("string", "flavor_label", "Kuwo Music ID")
         }
     }
 

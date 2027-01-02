@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
                     onToggleTapOpensPlayer = { engine.setTapIslandOpensPlayer(it) },
                     onSelectAudioMode = { engine.setAudioMode(it) },
                     onSelectThemeMode = { engine.setThemeMode(it) },
+                    onSelectRomDeliveryMode = { engine.setRomDeliveryMode(it) },
                     onOpenAppPicker = {
                         // Open immediately with cached data (or spinner if still warming up).
                         appCatalog.getCachedApps()?.let {

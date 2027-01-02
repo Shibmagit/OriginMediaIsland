@@ -88,6 +88,8 @@ import io.github.shibmagit.originmediaisland.data.AppThemeMode
 import io.github.shibmagit.originmediaisland.data.AudioKeepAliveMode
 import io.github.shibmagit.originmediaisland.data.BridgeEventLog
 import io.github.shibmagit.originmediaisland.data.BridgeUiState
+import io.github.shibmagit.originmediaisland.data.RomDeliveryMode
+import io.github.shibmagit.originmediaisland.data.RomWhitelistReport
 import io.github.shibmagit.originmediaisland.data.SessionSummary
 import io.github.shibmagit.originmediaisland.data.SourceFilterMode
 import io.github.shibmagit.originmediaisland.ui.theme.IslandError
@@ -106,6 +108,7 @@ fun MainScreen(
     onToggleTapOpensPlayer: (Boolean) -> Unit,
     onSelectAudioMode: (AudioKeepAliveMode) -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit,
+    onSelectRomDeliveryMode: (RomDeliveryMode) -> Unit,
     onOpenAppPicker: () -> Unit,
     onOpenNotificationAccess: () -> Unit,
     onOpenUsageAccess: () -> Unit,
@@ -251,8 +254,11 @@ fun MainScreen(
                 PreferencesCard(
                     audioMode = uiState.audioMode,
                     themeMode = uiState.themeMode,
+                    romDeliveryMode = uiState.romDeliveryMode,
+                    effectivePostNotification = uiState.effectivePostNotification,
                     onSelectAudioMode = onSelectAudioMode,
-                    onSelectThemeMode = onSelectThemeMode
+                    onSelectThemeMode = onSelectThemeMode,
+                    onSelectRomDeliveryMode = onSelectRomDeliveryMode
                 )
             }
 
@@ -278,6 +284,8 @@ fun MainScreen(
                 DiagnosticsCard(
                     mediaSessionActive = uiState.mediaSessionActive,
                     listenerConnected = uiState.listenerConnected,
+                    effectivePostNotification = uiState.effectivePostNotification,
+                    romReport = uiState.romReport,
                     sceneRegistrationStatus = uiState.sceneRegistrationStatus,
                     lastAudioStatus = uiState.lastAudioStatus,
                     audioEventCount = uiState.audioEventCount,
@@ -923,8 +931,11 @@ private fun SettingSwitchRow(
 private fun PreferencesCard(
     audioMode: AudioKeepAliveMode,
     themeMode: AppThemeMode,
+    romDeliveryMode: RomDeliveryMode,
+    effectivePostNotification: Boolean,
     onSelectAudioMode: (AudioKeepAliveMode) -> Unit,
-    onSelectThemeMode: (AppThemeMode) -> Unit
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+    onSelectRomDeliveryMode: (RomDeliveryMode) -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
     Card(
@@ -994,6 +1005,52 @@ private fun PreferencesCard(
                     selected = audioMode == AudioKeepAliveMode.PULSE,
                     onClick = { onSelectAudioMode(AudioKeepAliveMode.PULSE) },
                     label = { Text("Pulse (Saver)") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = colors.primaryContainer,
+                        selectedLabelColor = colors.onPrimaryContainer
+                    )
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "ROM Compatibility Mode",
+                style = MaterialTheme.typography.labelMedium,
+                color = colors.onSurfaceVariant
+            )
+            Text(
+                text = if (effectivePostNotification) {
+                    "Active: MediaStyle notification + session (Global / India)."
+                } else {
+                    "Active: Bare MediaSession only (China ROM)."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = romDeliveryMode == RomDeliveryMode.AUTO,
+                    onClick = { onSelectRomDeliveryMode(RomDeliveryMode.AUTO) },
+                    label = { Text("Auto") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = colors.primaryContainer,
+                        selectedLabelColor = colors.onPrimaryContainer
+                    )
+                )
+                FilterChip(
+                    selected = romDeliveryMode == RomDeliveryMode.GLOBAL_NOTIFICATION,
+                    onClick = { onSelectRomDeliveryMode(RomDeliveryMode.GLOBAL_NOTIFICATION) },
+                    label = { Text("Global") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = colors.primaryContainer,
+                        selectedLabelColor = colors.onPrimaryContainer
+                    )
+                )
+                FilterChip(
+                    selected = romDeliveryMode == RomDeliveryMode.CHINA_BARE_SESSION,
+                    onClick = { onSelectRomDeliveryMode(RomDeliveryMode.CHINA_BARE_SESSION) },
+                    label = { Text("China") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = colors.primaryContainer,
                         selectedLabelColor = colors.onPrimaryContainer
@@ -1333,6 +1390,8 @@ private fun PrivacyBullet(
 private fun DiagnosticsCard(
     mediaSessionActive: Boolean,
     listenerConnected: Boolean,
+    effectivePostNotification: Boolean,
+    romReport: RomWhitelistReport,
     sceneRegistrationStatus: String,
     lastAudioStatus: String,
     audioEventCount: Int,
@@ -1397,6 +1456,34 @@ private fun DiagnosticsCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant
                     )
+                    Text(
+                        text = "ROM: ${romReport.regionLabel} • ${if (effectivePostNotification) "Notification+Session" else "Bare Session"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant
+                    )
+                    val whitelistSummary = when (romReport.currentFlavorMatches) {
+                        true -> "Whitelist check: This flavor matches your ROM"
+                        false -> "Whitelist check: Not in ROM list — try ${romReport.recommendedFlavors.joinToString(", ")}"
+                        null -> "Whitelist: Not exposed by ROM (try: ${romReport.recommendedFlavors.joinToString(", ")})"
+                    }
+                    Text(
+                        text = whitelistSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when (romReport.currentFlavorMatches) {
+                            true -> IslandSuccess
+                            false -> IslandWarning
+                            null -> colors.onSurfaceVariant
+                        }
+                    )
+                    if (romReport.supportedPackages.isNotEmpty()) {
+                        Text(
+                            text = "ROM list: ${romReport.supportedPackages.joinToString(", ")}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                            color = colors.onSurfaceVariant,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
